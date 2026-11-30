@@ -2553,7 +2553,7 @@ var SC = (function(){
         var tot=e*buf.length*buf.length/2;
         if(rs[0]>2*rs[1] && cs[0]>2*cs[1] && rs[0]+cs[0]>0.25*tot*0.5) sym=ri*4+ci;
       }
-      if(sym<0){silent++; if(silent>=2){hist=hist.length&&silent>25?[]:hist;} last=-1;run=0;return;}
+      if(sym<0){silent++; if(silent>=6){hist=[];} last=-1;run=0;return;}
       silent=0;
       if(sym===last){run++;}else{last=sym;run=1;}
       if(run===2){
@@ -2644,13 +2644,19 @@ $('s-go').onclick=async function(){
   var src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(2048,1,1),done=false,t0=Date.now();
   msg(m,'بسمع صوت القاعة... قرّب الموبايل من سماعة الدكتور','info');
   function stop(){stream.getTracks().forEach(function(t){t.stop();});try{proc.disconnect();ctx.close();}catch(e){}}
+  var tried={},busy=false;
   var dec=new SC.Decoder(ctx.sampleRate,async function(code){
-    if(done)return;done=true;stop();msg(m,'سمعت الكود، بسجل...','info');
-    try{var r=await run('submit',SID,name,id,fac,yr,devId(),code,fp());msg(m,r.msg,r.ok?'ok':'bad');if(!r.ok)$('s-go').disabled=false;}
-    catch(e){msg(m,'خطأ في الاتصال','bad');$('s-go').disabled=false;}
+    if(done||busy||tried[code])return;tried[code]=1;busy=true;
+    msg(m,'سمعت الكود، بسجل...','info');
+    try{var r=await run('submit',SID,name,id,fac,yr,devId(),code,fp());
+      if(r.ok){done=true;stop();msg(m,r.msg,'ok');}
+      else if(/الكود غلط|الصوت اتوقف/.test(r.msg||'')){msg(m,'بسمع... استنى لحظة','info');}
+      else{done=true;stop();msg(m,r.msg,'bad');$('s-go').disabled=false;}
+    }catch(e){tried[code]=0;msg(m,'مشكلة في الاتصال، بحاول تاني...','info');}
+    busy=false;
   });
   proc.onaudioprocess=function(e){if(done)return;dec.block(e.inputBuffer.getChannelData(0));
-    if(Date.now()-t0>45000){done=true;stop();msg(m,'معرفتش أسمع الكود. اقرب من الدكتور وجرب تاني','bad');$('s-go').disabled=false;}};
+    if(Date.now()-t0>60000){done=true;stop();msg(m,'قرّب الموبايل من الصوت وجرب تاني','bad');$('s-go').disabled=false;}};
   src.connect(proc);proc.connect(ctx.destination);
 };
 // ---------- doctor auth ----------
@@ -2709,18 +2715,18 @@ async function refresh(){
     var b=$('d-rows');b.innerHTML='';r.rows.forEach(function(x,i){var tr=document.createElement('tr');[String(i+1),x.name,x.id,x.faculty,x.year,x.time.slice(11)].forEach(function(t){tr.appendChild(esc(t));});b.appendChild(tr);});
   }catch(e){}
 }
-function stopAudio(){clearInterval(playT);clearInterval(codeT);playT=codeT=null;curCode=null;}
+var curSrc=null;function stopAudio(){clearInterval(playT);clearInterval(codeT);playT=codeT=null;curCode=null;try{if(curSrc){curSrc.stop();curSrc.disconnect();}}catch(e){}curSrc=null;}
 async function startAudioLoop(){
   audio=audio||new (window.AudioContext||window.webkitAudioContext)();await Promise.race([audio.resume(),new Promise(function(r){setTimeout(r,2000);})]);stopAudio();
   async function newCode(){var c=await run('code',token,cur.id);if(c.ok)curCode=c.code;}
   function play(){if(!curCode)return;var sig=SC.encode(curCode,audio.sampleRate),b=audio.createBuffer(1,sig.length,audio.sampleRate);b.copyToChannel(sig,0);
-    var s=audio.createBufferSource();s.buffer=b;s.connect(audio.destination);s.start();}
-  await newCode();play();playT=setInterval(play,3000);codeT=setInterval(newCode,30000);
+    var s=audio.createBufferSource();s.buffer=b;s.connect(audio.destination);curSrc=s;s.start();}
+  await newCode();play();playT=setInterval(play,2500);codeT=setInterval(newCode,30000);
   soundUI();$('d-audiohint').textContent='الصوت شغال. سيب الصفحة مفتوحة والصوت عالي. الكود بيتغير تلقائي. اضغط إيقاف لما تحب.';
 }
 $('d-sound').onclick=async function(){var btn=$('d-sound');btn.disabled=true;
   if(!playT){try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume();}catch(e){}}
-  try{if(playT){var r=await run('setSound',token,cur.id,false);stopAudio();srvSound=false;soundUI();$('d-audiohint').textContent='الصوت اتوقف. الطلبة مش هيقدروا يسجلوا لحد ما تشغله تاني.';}
+  try{if(playT){stopAudio();srvSound=false;soundUI();$('d-audiohint').textContent='الصوت اتوقف. الطلبة مش هيقدروا يسجلوا لحد ما تشغله تاني.';var r=await run('setSound',token,cur.id,false);if(!r||!r.ok){setTimeout(function(){if(playT)return;run('setSound',token,cur.id,false).catch(function(){});},1500);}}
   else{var r2=await run('setSound',token,cur.id,true);if(r2.auth===false){logout();return;}if(!r2.ok){alert(r2.msg);return;}srvSound=true;await startAudioLoop();}}
   catch(e){alert('خطأ في الاتصال');}finally{btn.disabled=false;soundUI();}};
 $('d-stop').onclick=async function(){if(!confirm('إنهاء المحاضرة؟ الطلبة مش هيقدروا يسجلوا بعد كده.'))return;
