@@ -197,6 +197,12 @@ footer,footer a{color:var(--gd2);opacity:1}
 <label>كلمة السر</label><input id="a-pw" type="password" dir="ltr" autocomplete="current-password">
 <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="a-rem" checked style="width:auto"> خليني مسجل دخول على الجهاز ده</label>
 <button class="full" id="a-go">دخول</button><div id="a-msg" class="msg"></div></div></section>
+<section id="v-owner" class="hide"><div class="card"><h2>لوحة المالك: أكواد الدكاترة</h2><p class="sub">كل كود بيتستخدم مرة واحدة لدكتور واحد، وتقدر تلغيه قبل الاستخدام.</p>
+<label>مفتاح المالك</label><input id="o-key" type="password" dir="ltr" autocomplete="off">
+<label>اسم الدكتور (للتذكير)</label><input id="o-label">
+<button class="full" id="o-new">إنشاء كود جديد</button><div id="o-msg" class="msg"></div>
+<div id="o-new-code" style="direction:ltr;text-align:center;font-size:22px;font-weight:700;margin:10px 0;user-select:all"></div>
+<button class="full sec" id="o-list">عرض الأكواد</button><div id="o-tbl" style="margin-top:10px"></div></div></section>
 <!-- doctor dashboard -->
 <section id="v-doc" class="hide">
 <div class="card" id="d-new"><h2>محاضرة جديدة</h2><p class="sub">اكتب اسم المحاضرة واضغط ابدأ. هيظهر الباركود للطلبة وهيشتغل صوت التحقق.</p>
@@ -2612,7 +2618,2724 @@ function ck(k,v){try{if(v===undefined){var m=document.cookie.match(new RegExp('(
 function devId(){var d=ls('att_dev')||ck('att_dev');if(!d){d=(self.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Math.random()).slice(2)+Date.now();}ls('att_dev',d);ck('att_dev',d);return d;}
 function fp(){try{var t=[navigator.userAgent,screen.width+'x'+screen.height,screen.colorDepth,navigator.language,navigator.hardwareConcurrency,Intl.DateTimeFormat().resolvedOptions().timeZone].join('|'),x=5381;for(var i=0;i<t.length;i++)x=((x*33)^t.charCodeAt(i))>>>0;return x.toString(36);}catch(e){return '';}}
 function msg(el,t,c){el.textContent=t;el.className='msg show '+(c||'info');}
-function view(v){['home','student','auth','doc'].forEach(function(x){$('v-'+x).className=x===v?'':'hide';});}
+function view(v){['home','student','auth','doc','owner'].forEach(function(x){$('v-'+x).className=x===v?'':'hide';});}
+var qs=new URLSearchParams(location.search),SID=qs.get('s');
+function sget(k){var v=ls(k);if(v)return v;try{return sessionStorage.getItem(k);}catch(e){return null;}}
+function sset(k,v,rem){ls(k,null);try{sessionStorage.removeItem(k);}catch(e){}if(v===null)return;if(rem)ls(k,v);else{try{sessionStorage.setItem(k,v);}catch(e){}}}
+var token=sget('att_tok'),me=sget('att_me');
+// ---------- student ----------
+function initStudent(){
+  view('student');
+  ['name','id','fac','year'].forEach(function(k){var v=ls('att_p_'+k);if(v)$('s-'+k).value=v;});
+  run('sessionInfo',SID).then(function(r){
+    if(!r.ok){msg($('s-msg'),r.msg,'bad');$('s-go').disabled=true;return;}
+    $('s-lec').textContent=r.lecture;$('s-doc').textContent='د. '+r.doctor;
+    if(!r.active){msg($('s-msg'),'المحاضرة دي اتقفلت','bad');$('s-go').disabled=true;}
+  }).catch(function(){msg($('s-msg'),'مشكلة في الاتصال','bad');});
+}
+$('s-go').onclick=async function(){
+  var m=$('s-msg'),name=$('s-name').value.trim(),id=$('s-id').value.replace(/\D/g,''),fac=$('s-fac').value.trim(),yr=$('s-year').value;
+  if(!name||id.length<4||!fac||!yr){msg(m,'كمّل كل البيانات','bad');return;}
+  ['name','id','fac','year'].forEach(function(k){ls('att_p_'+k,$('s-'+k).value);});
+  var stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});}
+  catch(e){msg(m,'لازم تسمح بالميكروفون ('+e.name+')','bad');return;}
+  $('s-go').disabled=true;
+  var ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+  var src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(2048,1,1),done=false,t0=Date.now();
+  msg(m,'بسمع صوت القاعة... قرّب الموبايل من سماعة الدكتور','info');
+  function stop(){stream.getTracks().forEach(function(t){t.stop();});try{proc.disconnect();ctx.close();}catch(e){}}
+  var dec=new SC.Decoder(ctx.sampleRate,async function(code){
+    if(done)return;done=true;stop();msg(m,'سمعت الكود، بسجل...','info');
+    try{var r=await run('submit',SID,name,id,fac,yr,devId(),code,fp());msg(m,r.msg,r.ok?'ok':'bad');if(!r.ok)$('s-go').disabled=false;}
+    catch(e){msg(m,'خطأ في الاتصال','bad');$('s-go').disabled=false;}
+  });
+  proc.onaudioprocess=function(e){if(done)return;dec.block(e.inputBuffer.getChannelData(0));
+    if(Date.now()-t0>45000){done=true;stop();msg(m,'معرفتش أسمع الكود. اقرب من الدكتور وجرب تاني','bad');$('s-go').disabled=false;}};
+  src.connect(proc);proc.connect(ctx.destination);
+};
+// ---------- doctor auth ----------
+var mode='login';
+function setMode(m){mode=m;$('t-login').className=m==='login'?'on':'';$('t-signup').className=m==='signup'?'on':'';$('f-signup').className=m==='signup'?'':'hide';$('a-go').textContent=m==='login'?'دخول':'إنشاء الحساب';$('a-pw').autocomplete=m==='login'?'current-password':'new-password';}
+$('t-login').onclick=function(){setMode('login');};$('t-signup').onclick=function(){setMode('signup');};
+$('go-doc').onclick=function(){view('auth');};
+$('a-go').onclick=async function(){
+  var m=$('a-msg'),u=$('a-user').value,p=$('a-pw').value;
+  try{var r=mode==='login'?await run('login',u,p,$('a-rem').checked):await run('signup',$('a-inv').value.trim(),u,$('a-name').value,p,$('a-rem').checked);
+    if(!r.ok){msg(m,r.msg,'bad');return;}
+    token=r.token;me=r.name;sset('att_tok',token,$('a-rem').checked);sset('att_me',me,$('a-rem').checked);$('a-pw').value='';initDoctor();
+  }catch(e){msg(m,'خطأ في الاتصال','bad');}
+};
+// ---------- doctor dashboard ----------
+var cur=null,poll=null,audio=null,playT=null,codeT=null,curCode=null,srvSound=false;
+function logout(){if(token)run('logout',token).catch(function(){});sset('att_tok',null);sset('att_me',null);token=null;stopAudio();clearInterval(poll);location.hash='';$('who').textContent='';view('auth');}
+$('d-logout').onclick=logout;
+function sessionUrl(id){return location.origin+location.pathname+'?s='+id;}
+function esc(t,tag){var e=document.createElement(tag||'td');e.textContent=t;return e;}
+async function initDoctor(){
+  view('doc');$('who').textContent='د. '+(me||'');
+  var r=await run('mySessions',token);
+  if(r.auth===false){logout();return;}
+  renderHist(r.sessions||[]);
+  var act=(r.sessions||[]).filter(function(s){return s.active;})[0];
+  if(act)openSession(act.id,act.lecture);else{$('d-new').className='card';$('d-live').className='hide';}
+}
+function renderHist(list){var b=$('d-hist');b.innerHTML='';
+  if(!list.length){var tr=document.createElement('tr');var td=esc('لسه مفيش محاضرات');td.colSpan=4;tr.appendChild(td);b.appendChild(tr);return;}
+  list.forEach(function(s){var tr=document.createElement('tr');tr.appendChild(esc(s.lecture));tr.appendChild(esc(new Date(s.started).toLocaleString('ar-EG')));tr.appendChild(esc(String(s.count||0)));
+    var td=document.createElement('td'),bt=document.createElement('button');bt.className='sec';bt.textContent='تحميل Excel';bt.onclick=function(){download(s.id);};td.appendChild(bt);tr.appendChild(td);b.appendChild(tr);});}
+$('d-start').onclick=async function(){
+  var m=$('d-msg');$('d-start').disabled=true;
+  try{var r=await run('startSession',token,$('d-lec').value);
+    if(r.auth===false){logout();return;}
+    if(!r.ok){msg(m,r.msg,'bad');return;}
+    await openSession(r.session,$('d-lec').value||'Lecture');
+  }catch(e){msg(m,'خطأ في الاتصال','bad');}finally{$('d-start').disabled=false;}
+};
+async function openSession(id,lecture){
+  stopAudio();srvSound=false;curCode=null;cur={id:id,lecture:lecture};$('d-new').className='hide';$('d-live').className='';$('d-title').textContent=lecture;
+  var url=sessionUrl(id),q=qrcode(0,'M');q.addData(url);q.make();$('d-qr').innerHTML=q.createSvgTag({cellSize:6,margin:2,scalable:true});$('d-link').textContent=url;
+  setLive(true);refresh();clearInterval(poll);poll=setInterval(refresh,5000);
+  soundUI();
+}
+function soundUI(){var loc=!!playT,b=$('d-sbadge'),btn=$('d-sound');
+  if(loc&&srvSound){b.className='badge live';b.innerHTML='<span class="pulse"></span>🔊 الصوت شغال';btn.className='sec';btn.textContent='■ إيقاف الصوت';}
+  else if(srvSound){b.className='badge off';b.textContent='⚠ الصوت شغال بس الصفحة محتاجة ضغطة';btn.className='';btn.textContent='▶ استكمال الصوت';}
+  else{b.className='badge off';b.textContent='🔇 الصوت متوقف';btn.className='';btn.textContent='▶ تشغيل الصوت';}}
+function setLive(on){var b=$('d-badge');b.className='badge '+(on?'live':'off');b.innerHTML=on?'<span class="pulse"></span>شغالة':'انتهت';$('d-stop').disabled=!on;$('d-sound').disabled=!on;}
+async function refresh(){
+  if(!cur)return;
+  try{var r=await run('status',token,cur.id);if(r.auth===false){logout();return;}if(!r.ok)return;
+    $('d-count').textContent=r.count;setLive(r.active);srvSound=!!r.sound;if(!r.active){stopAudio();srvSound=false;clearInterval(poll);}else if(!r.sound&&playT)stopAudio();soundUI();
+    var b=$('d-rows');b.innerHTML='';r.rows.forEach(function(x,i){var tr=document.createElement('tr');[String(i+1),x.name,x.id,x.faculty,x.year,x.time.slice(11)].forEach(function(t){tr.appendChild(esc(t));});b.appendChild(tr);});
+  }catch(e){}
+}
+function stopAudio(){clearInterval(playT);clearInterval(codeT);playT=codeT=null;curCode=null;}
+async function startAudioLoop(){
+  audio=audio||new (window.AudioContext||window.webkitAudioContext)();await Promise.race([audio.resume(),new Promise(function(r){setTimeout(r,2000);})]);stopAudio();
+  async function newCode(){var c=await run('code',token,cur.id);if(c.ok)curCode=c.code;}
+  function play(){if(!curCode)return;var sig=SC.encode(curCode,audio.sampleRate),b=audio.createBuffer(1,sig.length,audio.sampleRate);b.copyToChannel(sig,0);
+    var s=audio.createBufferSource();s.buffer=b;s.connect(audio.destination);s.start();}
+  await newCode();play();playT=setInterval(play,3000);codeT=setInterval(newCode,30000);
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>بوابة الشبراوي | نظام تسجيل حضور المحاضرات للدكاترة والطلاب</title>
+<meta name="description" content="بوابة الشبراوي: نظام مجاني لتسجيل حضور الطلاب في المحاضرات بباركود وكود صوتي يمنع التسجيل من برة القاعة، مع شيت Excel جاهز للدكتور. المهندس زياد السيد الشبراوي.">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<meta name="author" content="المهندس زياد السيد الشبراوي - Eng. Ziyad El-Sayed El-Shabrawey">
+<meta name="theme-color" content="#0B1530">
+<link rel="canonical" href="https://alshabrawy-lecture-bot.github.io/attendance-sound/">
+<meta property="og:type" content="website"><meta property="og:locale" content="ar_EG">
+<meta property="og:site_name" content="بوابة الشبراوي">
+<meta property="og:title" content="بوابة الشبراوي | نظام تسجيل حضور المحاضرات">
+<meta property="og:description" content="بوابة الشبراوي: نظام مجاني لتسجيل حضور الطلاب في المحاضرات بباركود وكود صوتي يمنع التسجيل من برة القاعة، مع شيت Excel جاهز للدكتور. المهندس زياد السيد الشبراوي.">
+<meta property="og:url" content="https://alshabrawy-lecture-bot.github.io/attendance-sound/">
+<meta name="twitter:card" content="summary"><meta name="twitter:title" content="بوابة الشبراوي | نظام تسجيل حضور المحاضرات"><meta name="twitter:description" content="بوابة الشبراوي: نظام مجاني لتسجيل حضور الطلاب في المحاضرات بباركود وكود صوتي يمنع التسجيل من برة القاعة، مع شيت Excel جاهز للدكتور. المهندس زياد السيد الشبراوي.">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"بوابة الشبراوي","alternateName":"Al-Shabrawy Portal","url":"https://alshabrawy-lecture-bot.github.io/attendance-sound/","inLanguage":"ar","applicationCategory":"EducationalApplication","operatingSystem":"Web","description":"بوابة الشبراوي: نظام مجاني لتسجيل حضور الطلاب في المحاضرات بباركود وكود صوتي يمنع التسجيل من برة القاعة، مع شيت Excel جاهز للدكتور. المهندس زياد السيد الشبراوي.","offers":{"@type":"Offer","price":"0","priceCurrency":"EGP"},"creator":{"@type":"Person","name":"Ziyad El-Sayed El-Shabrawey","alternateName":"زياد السيد الشبراوي"}}</script>
+<script>if(/[?&]s=/.test(location.search)){var m=document.createElement('meta');m.name='robots';m.content='noindex,nofollow';document.head.appendChild(m);}</script>
+<style>
+:root{--p:#1d4ed8;--p2:#1e3a8a;--bg:#f1f5f9;--tx:#0f172a;--mu:#64748b;--ok:#15803d;--bad:#b91c1c;--bd:#e2e8f0}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",Tahoma,system-ui,Arial,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:linear-gradient(135deg,var(--p2),var(--p));color:#fff;padding:18px 20px}
+header .in{max-width:980px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.logo{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700}
+.av{width:44px;height:44px;border-radius:50%;border:2px solid #e0b84c;object-fit:cover}.logo i{display:inline-flex;width:36px;height:36px;border-radius:10px;background:#fff2;align-items:center;justify-content:center;font-style:normal}
+header small{opacity:.85;font-size:13px}
+main{max-width:980px;margin:0 auto;padding:18px 16px 40px}
+.card{background:#fff;border:1px solid var(--bd);border-radius:14px;padding:20px;margin-bottom:16px;box-shadow:0 1px 3px #0f172a0d}
+h2{margin:0 0 4px;font-size:20px}h3{margin:0 0 12px;font-size:16px}
+p.sub{margin:0 0 16px;color:var(--mu);font-size:14px}
+label{display:block;font-size:13px;font-weight:600;margin:12px 0 5px;color:#334155}
+input,select{width:100%;font-size:16px;padding:11px 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;font-family:inherit}
+input:focus,select:focus{outline:2px solid #93c5fd;border-color:var(--p)}
+button{font-family:inherit;font-size:16px;font-weight:600;border:0;border-radius:10px;padding:12px 18px;cursor:pointer;background:var(--p);color:#fff}
+button.full{width:100%;margin-top:16px}
+button.sec{background:#e2e8f0;color:#1e293b}button.danger{background:var(--bad)}button.good{background:var(--ok)}
+button:disabled{opacity:.6;cursor:default}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:560px){.row{grid-template-columns:1fr}}
+.msg{margin-top:14px;padding:12px 14px;border-radius:10px;font-size:15px;display:none}
+.msg.show{display:block}.msg.info{background:#eff6ff;color:#1e40af}.msg.ok{background:#f0fdf4;color:var(--ok)}.msg.bad{background:#fef2f2;color:var(--bad)}
+.tabs{display:flex;gap:8px;margin-bottom:8px}.tabs button{flex:1;background:#e2e8f0;color:#334155}.tabs button.on{background:var(--p);color:#fff}
+.grid{display:grid;grid-template-columns:320px 1fr;gap:16px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.qrbox{text-align:center}.qrbox svg{width:100%;max-width:280px;height:auto;border:1px solid var(--bd);border-radius:12px;padding:10px;background:#fff}
+.badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700}
+.badge.live{background:#dcfce7;color:var(--ok)}.badge.off{background:#fee2e2;color:var(--bad)}
+.stat{font-size:40px;font-weight:800;color:var(--p)}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:9px 8px;text-align:right;border-bottom:1px solid var(--bd)}
+th{color:var(--mu);font-weight:600;font-size:12px;background:#f8fafc}
+.tbl{max-height:380px;overflow:auto}
+.link{font-size:12px;direction:ltr;word-break:break-all;color:var(--mu);margin-top:8px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions button{flex:1}
+.hint{font-size:13px;color:var(--mu);margin-top:10px}
+.pulse{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-left:6px;animation:pl 1.2s infinite}
+@keyframes pl{50%{opacity:.25}}
+footer{text-align:center;color:var(--mu);font-size:12px;margin-top:18px}footer a{color:var(--mu)}
+.hide{display:none!important}
+
+body{background:radial-gradient(1200px 500px at 85% -10%,#c7d7ff 0,transparent 60%),radial-gradient(900px 400px at 0% 0%,#e0e7ff 0,transparent 55%),#eef2ff;min-height:100vh}
+header{background:linear-gradient(120deg,#0b1f5c 0%,#1d4ed8 55%,#3b82f6 100%);box-shadow:0 8px 30px #1d4ed855;position:relative;overflow:hidden;padding:20px}
+header:before{content:'';position:absolute;inset:-40% -10% auto auto;width:360px;height:360px;border-radius:50%;background:radial-gradient(circle,#ffffff30,transparent 65%);animation:fl 9s ease-in-out infinite alternate}
+@keyframes fl{to{transform:translate(-60px,40px) scale(1.2)}}
+.av{width:52px;height:52px;box-shadow:0 0 0 4px #e0b84c33,0 6px 16px #0006;transition:transform .4s}.av:hover{transform:rotate(-6deg) scale(1.08)}
+.logo{font-size:22px;letter-spacing:.2px}
+.card{border:0;border-radius:20px;box-shadow:0 10px 30px #1e3a8a1a,0 2px 6px #1e3a8a14;animation:up .55s cubic-bezier(.2,.8,.2,1) both;transition:transform .25s,box-shadow .25s}
+.card:hover{transform:translateY(-2px);box-shadow:0 16px 38px #1e3a8a26,0 2px 6px #1e3a8a14}
+@keyframes up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+h2{font-size:22px;background:linear-gradient(90deg,#0b1f5c,#2563eb);-webkit-background-clip:text;background-clip:text;color:transparent}
+input,select{border:1.5px solid #cbd5e1;border-radius:12px;transition:border-color .2s,box-shadow .2s}
+input:focus,select:focus{outline:0;border-color:#2563eb;box-shadow:0 0 0 4px #2563eb26}
+button{border-radius:12px;background:linear-gradient(135deg,#1e40af,#2563eb);box-shadow:0 6px 16px #2563eb40;transition:transform .15s,box-shadow .2s,filter .2s}
+button:hover:not(:disabled){transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 10px 22px #2563eb55}
+button:active:not(:disabled){transform:scale(.98)}
+button.sec{background:#e2e8f0;box-shadow:none}button.danger{background:linear-gradient(135deg,#991b1b,#dc2626);box-shadow:0 6px 16px #dc262640}button.good{background:linear-gradient(135deg,#047857,#16a34a);box-shadow:0 6px 16px #16a34a40}
+.tabs button.on{background:linear-gradient(135deg,#1e40af,#2563eb)}.tabs button{box-shadow:none}
+.msg.show{animation:pop .4s cubic-bezier(.2,1.4,.4,1)}@keyframes pop{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
+.msg.ok{background:linear-gradient(135deg,#dcfce7,#f0fdf4);border:1px solid #86efac;font-weight:700;font-size:17px;text-align:center;padding:18px}
+.msg.ok:before{content:'\2714';display:block;margin:0 auto 8px;width:56px;height:56px;line-height:56px;border-radius:50%;background:#16a34a;color:#fff;font-size:30px;box-shadow:0 0 0 0 #16a34a66;animation:ring 1.6s ease-out 2}
+@keyframes ring{to{box-shadow:0 0 0 22px #16a34a00}}
+.msg.bad{border:1px solid #fecaca}
+.badge{padding:5px 12px;font-size:13px}.badge.live{box-shadow:0 0 0 0 #16a34a55;animation:ring2 2s infinite}@keyframes ring2{70%{box-shadow:0 0 0 9px #16a34a00}}
+.stat{font-size:56px;background:linear-gradient(135deg,#1e3a8a,#3b82f6);-webkit-background-clip:text;background-clip:text;color:transparent;line-height:1}
+.qrbox svg{border:0;border-radius:18px;box-shadow:0 8px 24px #1e3a8a26;padding:14px;animation:up .6s both}
+tbody tr{animation:up .35s both}tbody tr:hover{background:#eff6ff}
+th{background:#eef2ff;color:#1e3a8a}
+footer{padding:14px;font-weight:600}
+
+:root{--navy:#0a1330;--navy2:#111d4a;--gold:#d4af37;--gold2:#f5d77a;--gold3:#9a7b1c}
+body{background:radial-gradient(1000px 500px at 90% -10%,#1b2a6b55,transparent 60%),radial-gradient(800px 400px at 0% 0%,#d4af3718,transparent 55%),linear-gradient(180deg,#070d24,#0d1740 60%,#0a1330);color:#e8ecf8;min-height:100vh}
+header{background:linear-gradient(120deg,#050a1f 0%,#0f1d52 60%,#16296e 100%);border-bottom:2px solid var(--gold);box-shadow:0 8px 34px #000a,0 1px 0 #f5d77a66 inset}
+header:before{background:radial-gradient(circle,#d4af3733,transparent 65%)}
+.logo{color:var(--gold2);font-size:26px;font-weight:800;text-shadow:0 2px 12px #d4af3755;letter-spacing:.4px}
+.av{width:60px;height:60px;border:3px solid var(--gold);box-shadow:0 0 0 4px #d4af3730,0 0 24px #d4af3755}
+header small,#who{color:#c9d3f5}
+.card{background:linear-gradient(160deg,#101c4b,#0c1639);border:1px solid #d4af3755;box-shadow:0 14px 40px #0009,0 0 0 1px #d4af3720 inset;color:#e8ecf8}
+.card:hover{box-shadow:0 18px 48px #000b,0 0 22px #d4af3730}
+h2,h3{background:linear-gradient(90deg,var(--gold2),var(--gold) 60%,var(--gold3));-webkit-background-clip:text;background-clip:text;color:transparent}
+h3{font-size:18px}
+p.sub,.hint,.link,.stat+div,.hint{color:#a9b6e0}
+label{color:#d9c47a}
+input,select{background:#0a1330;color:#fff;border:1.5px solid #d4af3766}
+input::placeholder{color:#7f8cb8}
+input:focus,select:focus{border-color:var(--gold2);box-shadow:0 0 0 4px #d4af3730}
+button{background:linear-gradient(135deg,var(--gold3),var(--gold) 45%,var(--gold2));color:#0a1330;font-weight:800;box-shadow:0 6px 18px #d4af3745}
+button:hover:not(:disabled){box-shadow:0 10px 26px #d4af3770}
+button.sec{background:#1a2760;color:var(--gold2);border:1px solid #d4af3766}
+button.danger{background:linear-gradient(135deg,#7f1d1d,#b91c1c);color:#fff}button.good{background:linear-gradient(135deg,#065f46,#059669);color:#fff}
+.tabs button{background:#14205a;color:#c9d3f5;border:1px solid #d4af3744}.tabs button.on{background:linear-gradient(135deg,var(--gold3),var(--gold2));color:#0a1330}
+.stat{background:linear-gradient(135deg,var(--gold2),var(--gold));-webkit-background-clip:text;background-clip:text;color:transparent;font-size:64px}
+th{background:#0a1330;color:var(--gold);border-bottom:1px solid #d4af3766}
+td{border-bottom:1px solid #d4af3722;color:#e8ecf8}tbody tr:hover{background:#d4af3714}
+.badge.live{background:#064e3b;color:#6ee7b7}.badge.off{background:#4c1d1d;color:#fca5a5}
+.qrbox svg{background:#fff;border:3px solid var(--gold);box-shadow:0 0 30px #d4af3744;max-width:340px}
+.msg.info{background:#14205a;color:#c9d3f5;border:1px solid #d4af3744}
+.msg.ok{background:linear-gradient(135deg,#064e3b,#065f46);border:1px solid var(--gold);color:#ecfdf5}
+.msg.bad{background:#4c1d1d;color:#fecaca;border:1px solid #f8717166}
+footer,footer a{color:var(--gold);opacity:.9}
+button.gold{margin-top:12px}
+body:has(#v-doc:not(.hide)) main{max-width:none;padding:22px 3vw 50px}
+body:has(#v-doc:not(.hide)) header .in{max-width:none;padding:0 1vw}
+body:has(#v-doc:not(.hide)) .grid{grid-template-columns:minmax(340px,28vw) 1fr;gap:22px}
+#bigqr{position:fixed;inset:0;z-index:99;background:radial-gradient(circle at 50% 30%,#16296e,#050a1f);align-items:center;justify-content:center;flex-direction:column}
+#bigqr .bq{text-align:center}#bigqr .bt{font-size:min(5vw,44px);font-weight:800;color:var(--gold2);margin-bottom:18px;text-shadow:0 2px 16px #d4af3766}
+#bigqr svg{width:min(78vh,86vw);height:min(78vh,86vw);max-width:none;background:#fff;border:6px solid var(--gold);border-radius:24px;padding:22px;box-shadow:0 0 70px #d4af3766}
+#bigqr .bs{color:#c9d3f5;margin-top:16px;font-size:min(3vw,22px)}
+#bigx{position:absolute;top:18px;left:18px;width:auto}
+
+/* ===== unified navy + gold system ===== */
+:root{--nv:#0B1530;--nv2:#12204A;--nv3:#1A2B5E;--gd:#D4AF37;--gd2:#F2D675;--tx:#F4F0E4;--tx2:#C3CCE6;--bd:rgba(212,175,55,.38);--rd:14px;--bur:#6E2B3C;--teal:#17434B}
+body{background:linear-gradient(180deg,#081027 0%,var(--nv) 45%,#0E1A3C 100%);color:var(--tx)}
+header{background:linear-gradient(120deg,#081027,var(--nv2));border-bottom:2px solid var(--gd);box-shadow:0 6px 24px #0008}
+header:before{background:radial-gradient(circle,rgba(212,175,55,.16),transparent 65%)}
+.logo{color:var(--gd2);text-shadow:none}
+header small,#who{color:var(--tx2)}
+.av{border:3px solid var(--gd);box-shadow:0 0 0 4px rgba(212,175,55,.18)}
+.card{background:linear-gradient(160deg,var(--nv2),var(--nv));border:1px solid var(--bd);border-radius:var(--rd);box-shadow:0 10px 30px #0007;color:var(--tx)}
+.card:hover{transform:none;box-shadow:0 12px 34px #000a}
+h2,h3{background:none;-webkit-background-clip:initial;background-clip:initial;color:var(--gd2)}
+p.sub,.hint,.link,.stat+div{color:var(--tx2)}
+label{color:var(--gd2)}
+input,select{background:var(--nv);color:var(--tx);border:1px solid var(--bd);border-radius:12px}
+input::placeholder{color:#97A3C9}
+select option{background:var(--nv);color:var(--tx)}
+input:focus,select:focus{border-color:var(--gd2);box-shadow:0 0 0 3px rgba(212,175,55,.28)}
+button{background:linear-gradient(135deg,var(--gd),var(--gd2));color:var(--nv);border:1px solid var(--gd);border-radius:12px;font-weight:800;box-shadow:0 4px 14px rgba(212,175,55,.25)}
+button:hover:not(:disabled){filter:none;background:linear-gradient(135deg,var(--gd2),#FFE9A0);box-shadow:0 6px 18px rgba(212,175,55,.4)}
+button.sec,button.good{background:transparent;color:var(--gd2);border:1.5px solid var(--gd);box-shadow:none}
+button.sec:hover:not(:disabled),button.good:hover:not(:disabled){background:rgba(212,175,55,.14)}
+button.danger{background:var(--bur);color:var(--tx);border:1px solid #9B4A5E;box-shadow:none}
+button.danger:hover:not(:disabled){background:#82354A}
+.tabs button{background:transparent;color:var(--tx2);border:1px solid var(--bd);box-shadow:none}
+.tabs button.on{background:linear-gradient(135deg,var(--gd),var(--gd2));color:var(--nv);border-color:var(--gd)}
+.stat{background:none;-webkit-background-clip:initial;background-clip:initial;color:var(--gd2)}
+th{background:var(--nv3);color:var(--gd2);border-bottom:1px solid var(--bd)}
+td{color:var(--tx);border-bottom:1px solid rgba(212,175,55,.18)}
+tbody tr:hover{background:rgba(212,175,55,.08)}
+.badge{border:1px solid transparent}
+.badge.live{background:var(--teal);color:#A8EDE4;border-color:#2A7F8A;animation:none}
+.badge.off{background:#3A3320;color:var(--gd2);border-color:var(--bd)}
+.pulse{background:#4FD1C0}
+.qrbox svg{background:#fff;border:4px solid var(--gd);border-radius:18px;box-shadow:0 0 0 6px rgba(212,175,55,.15)}
+.msg{border-radius:12px}
+.msg.info{background:var(--nv3);color:var(--tx);border:1px solid var(--bd)}
+.msg.ok{background:var(--teal);color:#E6FBF8;border:1px solid #2A7F8A}
+.msg.ok:before{background:var(--gd);color:var(--nv);animation:ring 1.6s ease-out 2}
+@keyframes ring{to{box-shadow:0 0 0 22px rgba(212,175,55,0)}}
+.msg.bad{background:#3B1B27;color:#F6D5DC;border:1px solid #9B4A5E}
+footer,footer a{color:var(--gd2);opacity:1}
+#bigqr{background:radial-gradient(circle at 50% 30%,var(--nv3),#081027)}
+#bigqr .bt{color:var(--gd2);text-shadow:none}#bigqr .bs{color:var(--tx2)}
+#bigqr svg{background:#fff;border:6px solid var(--gd);box-shadow:0 0 0 10px rgba(212,175,55,.15)}
+</style></head><body>
+<header><div class="in"><div class="logo"><img class="av" src="data:image/jpeg;base64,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" alt=""><span>بوابة الشبراوي</span></div><small id="who"></small></div></header>
+<main>
+<!-- landing -->
+<section id="v-home" class="hide"><div class="card"><h2>نظام تسجيل الحضور</h2>
+<p class="sub">الطالب بيدخل من الباركود اللي الدكتور بيعرضه في المحاضرة. لو عندك لينك أو باركود امسحه بكاميرا الموبايل.</p>
+<h3>إيه هي بوابة الشبراوي؟</h3><p class="sub">نظام تسجيل حضور للمحاضرات الجامعية. الدكتور بيفتح محاضرة وبيعرض باركود، والطالب بيسجل اسمه ورقمه الجامعي وكليته وفرقته من موبايله. بعدها الدكتور بينزل شيت Excel بالحضور.</p>
+<h3>إزاي بتمنع تسجيل الحضور بدل زميل؟</h3><p class="sub">كود صوتي بيتغير باستمرار بيتبث من جهاز الدكتور جوه القاعة، والطالب لازم يسمعه عشان يسجل. وكل موبايل بيتسجل بيه رقم جامعي واحد بس.</p>
+<h3>للدكاترة</h3><p class="sub">اعمل حساب، ابدأ المحاضرة، شغّل الصوت وقت ما تحب، وأنهي المحاضرة وحمّل الحضور Excel. الخدمة مجانية.</p>
+<button class="full" id="go-doc">دخول الدكتور</button></div></section>
+<!-- student -->
+<section id="v-student" class="hide"><div class="card"><h2 id="s-lec">تسجيل الحضور</h2><p class="sub" id="s-doc"></p>
+<label>الاسم بالكامل</label><input id="s-name" autocomplete="name">
+<label>الرقم الجامعي (ID)</label><input id="s-id" inputmode="numeric" autocomplete="off" dir="ltr">
+<div class="row"><div><label>الكلية</label><input id="s-fac" list="facs" placeholder="مثال: الهندسة"></div>
+<div><label>الفرقة</label><select id="s-year"><option value="">اختار</option><option>الأولى</option><option>الثانية</option><option>الثالثة</option><option>الرابعة</option><option>الخامسة</option><option>السادسة</option></select></div></div>
+<datalist id="facs"><option>الهندسة</option><option>الطب</option><option>العلوم</option><option>التجارة</option><option>الحاسبات والمعلومات</option><option>الصيدلة</option><option>طب الأسنان</option><option>الآداب</option><option>الحقوق</option><option>التربية</option><option>الزراعة</option><option>التمريض</option></datalist>
+<button class="full" id="s-go">سجل حضوري</button>
+<div id="s-msg" class="msg"></div>
+<p class="hint">هيطلب إذن الميكروفون عشان تسمع صوت التحقق من القاعة. مفيش تسجيل صوت بيتحفظ أو بيتبعت.</p></div></section>
+<!-- doctor auth -->
+<section id="v-auth" class="hide"><div class="card"><h2>دخول الدكتور</h2><p class="sub">سجل بحساب وكلمة سر من اختيارك.</p>
+<div class="tabs"><button id="t-login" class="on">دخول</button><button id="t-signup">حساب جديد</button></div>
+<div id="f-signup" class="hide"><label>كود الدعوة</label><input id="a-inv" dir="ltr" autocomplete="off"><label>الاسم (هيظهر للطلبة)</label><input id="a-name" autocomplete="name"></div>
+<label>اسم المستخدم</label><input id="a-user" dir="ltr" autocomplete="username" autocapitalize="none">
+<label>كلمة السر</label><input id="a-pw" type="password" dir="ltr" autocomplete="current-password">
+<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="a-rem" checked style="width:auto"> خليني مسجل دخول على الجهاز ده</label>
+<button class="full" id="a-go">دخول</button><div id="a-msg" class="msg"></div></div></section>
+<section id="v-owner" class="hide"><div class="card"><h2>لوحة المالك: أكواد الدكاترة</h2><p class="sub">كل كود بيتستخدم مرة واحدة لدكتور واحد، وتقدر تلغيه قبل الاستخدام.</p>
+<label>مفتاح المالك</label><input id="o-key" type="password" dir="ltr" autocomplete="off">
+<label>اسم الدكتور (للتذكير)</label><input id="o-label">
+<button class="full" id="o-new">إنشاء كود جديد</button><div id="o-msg" class="msg"></div>
+<div id="o-new-code" style="direction:ltr;text-align:center;font-size:22px;font-weight:700;margin:10px 0;user-select:all"></div>
+<button class="full sec" id="o-list">عرض الأكواد</button><div id="o-tbl" style="margin-top:10px"></div></div></section>
+<!-- doctor dashboard -->
+<section id="v-doc" class="hide">
+<div class="card" id="d-new"><h2>محاضرة جديدة</h2><p class="sub">اكتب اسم المحاضرة واضغط ابدأ. هيظهر الباركود للطلبة وهيشتغل صوت التحقق.</p>
+<label>اسم المحاضرة</label><input id="d-lec" placeholder="مثال: فيزياء 1 - محاضرة 3"><button class="full" id="d-start">ابدأ المحاضرة</button><div id="d-msg" class="msg"></div></div>
+<div id="d-live" class="hide"><div class="grid">
+<div class="card qrbox"><h3>بوابة الشبراوي · باركود الطلبة</h3><div id="d-qr"></div><div class="link" id="d-link" style="display:none"></div><button class="gold" id="d-copy" type="button" style="padding:6px 16px;font-size:13px;margin:8px auto 0;display:block;width:auto">نسخ الرابط</button><button class="full gold" id="d-big" type="button">⛶ تكبير الباركود للعرض</button></div>
+<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><h2 id="d-title"></h2><span class="badge live" id="d-badge"><span class="pulse"></span>شغالة</span> <span class="badge off" id="d-sbadge">🔇 الصوت متوقف</span></div>
+<div style="text-align:center"><div class="stat" id="d-count">0</div><small style="color:var(--mu)">حاضر</small></div></div>
+<div class="actions"><button id="d-sound">▶ تشغيل الصوت</button><button class="danger" id="d-stop">إنهاء المحاضرة</button><button class="good" id="d-csv">تحميل Excel (.xlsx)</button></div>
+<p class="hint" id="d-audiohint">الصوت مش بيشتغل لوحده. اضغط "تشغيل الصوت" وقت ما تحب، والطلبة مش هيقدروا يسجلوا غير والصوت شغال.</p>
+<h3 style="margin-top:16px">الحاضرين</h3><div class="tbl"><table><thead><tr><th>#</th><th>الاسم</th><th>الرقم الجامعي</th><th>الكلية</th><th>الفرقة</th><th>الوقت</th></tr></thead><tbody id="d-rows"></tbody></table></div></div></div></div>
+<div class="card"><h3>محاضراتي السابقة</h3><div class="tbl"><table><thead><tr><th>المحاضرة</th><th>التاريخ</th><th>الحضور</th><th></th></tr></thead><tbody id="d-hist"></tbody></table></div>
+<div class="actions"><button class="sec" id="d-logout">تسجيل خروج</button></div></div>
+</section>
+<footer>المهندس زياد السيد الشبراوي<br><span dir="ltr" style="display:inline-block;font-weight:600;letter-spacing:.3px">Eng. Ziyad El-Sayed El-Shabrawey</span><br><a href="#" id="selftest" style="display:none">اختبار الصوت الداخلي</a> <span id="stres"></span></footer>
+</main>
+<script>
+//---------------------------------------------------------------------
+//
+// QR Code Generator for JavaScript
+//
+// Copyright (c) 2009 Kazuhiko Arase
+//
+// URL: http://www.d-project.com/
+//
+// Licensed under the MIT license:
+//  http://www.opensource.org/licenses/mit-license.php
+//
+// The word 'QR Code' is registered trademark of
+// DENSO WAVE INCORPORATED
+//  http://www.denso-wave.com/qrcode/faqpatent-e.html
+//
+//---------------------------------------------------------------------
+
+var qrcode = function() {
+
+  //---------------------------------------------------------------------
+  // qrcode
+  //---------------------------------------------------------------------
+
+  /**
+   * qrcode
+   * @param typeNumber 1 to 40
+   * @param errorCorrectionLevel 'L','M','Q','H'
+   */
+  var qrcode = function(typeNumber, errorCorrectionLevel) {
+
+    var PAD0 = 0xEC;
+    var PAD1 = 0x11;
+
+    var _typeNumber = typeNumber;
+    var _errorCorrectionLevel = QRErrorCorrectionLevel[errorCorrectionLevel];
+    var _modules = null;
+    var _moduleCount = 0;
+    var _dataCache = null;
+    var _dataList = [];
+
+    var _this = {};
+
+    var makeImpl = function(test, maskPattern) {
+
+      _moduleCount = _typeNumber * 4 + 17;
+      _modules = function(moduleCount) {
+        var modules = new Array(moduleCount);
+        for (var row = 0; row < moduleCount; row += 1) {
+          modules[row] = new Array(moduleCount);
+          for (var col = 0; col < moduleCount; col += 1) {
+            modules[row][col] = null;
+          }
+        }
+        return modules;
+      }(_moduleCount);
+
+      setupPositionProbePattern(0, 0);
+      setupPositionProbePattern(_moduleCount - 7, 0);
+      setupPositionProbePattern(0, _moduleCount - 7);
+      setupPositionAdjustPattern();
+      setupTimingPattern();
+      setupTypeInfo(test, maskPattern);
+
+      if (_typeNumber >= 7) {
+        setupTypeNumber(test);
+      }
+
+      if (_dataCache == null) {
+        _dataCache = createData(_typeNumber, _errorCorrectionLevel, _dataList);
+      }
+
+      mapData(_dataCache, maskPattern);
+    };
+
+    var setupPositionProbePattern = function(row, col) {
+
+      for (var r = -1; r <= 7; r += 1) {
+
+        if (row + r <= -1 || _moduleCount <= row + r) continue;
+
+        for (var c = -1; c <= 7; c += 1) {
+
+          if (col + c <= -1 || _moduleCount <= col + c) continue;
+
+          if ( (0 <= r && r <= 6 && (c == 0 || c == 6) )
+              || (0 <= c && c <= 6 && (r == 0 || r == 6) )
+              || (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
+            _modules[row + r][col + c] = true;
+          } else {
+            _modules[row + r][col + c] = false;
+          }
+        }
+      }
+    };
+
+    var getBestMaskPattern = function() {
+
+      var minLostPoint = 0;
+      var pattern = 0;
+
+      for (var i = 0; i < 8; i += 1) {
+
+        makeImpl(true, i);
+
+        var lostPoint = QRUtil.getLostPoint(_this);
+
+        if (i == 0 || minLostPoint > lostPoint) {
+          minLostPoint = lostPoint;
+          pattern = i;
+        }
+      }
+
+      return pattern;
+    };
+
+    var setupTimingPattern = function() {
+
+      for (var r = 8; r < _moduleCount - 8; r += 1) {
+        if (_modules[r][6] != null) {
+          continue;
+        }
+        _modules[r][6] = (r % 2 == 0);
+      }
+
+      for (var c = 8; c < _moduleCount - 8; c += 1) {
+        if (_modules[6][c] != null) {
+          continue;
+        }
+        _modules[6][c] = (c % 2 == 0);
+      }
+    };
+
+    var setupPositionAdjustPattern = function() {
+
+      var pos = QRUtil.getPatternPosition(_typeNumber);
+
+      for (var i = 0; i < pos.length; i += 1) {
+
+        for (var j = 0; j < pos.length; j += 1) {
+
+          var row = pos[i];
+          var col = pos[j];
+
+          if (_modules[row][col] != null) {
+            continue;
+          }
+
+          for (var r = -2; r <= 2; r += 1) {
+
+            for (var c = -2; c <= 2; c += 1) {
+
+              if (r == -2 || r == 2 || c == -2 || c == 2
+                  || (r == 0 && c == 0) ) {
+                _modules[row + r][col + c] = true;
+              } else {
+                _modules[row + r][col + c] = false;
+              }
+            }
+          }
+        }
+      }
+    };
+
+    var setupTypeNumber = function(test) {
+
+      var bits = QRUtil.getBCHTypeNumber(_typeNumber);
+
+      for (var i = 0; i < 18; i += 1) {
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+        _modules[Math.floor(i / 3)][i % 3 + _moduleCount - 8 - 3] = mod;
+      }
+
+      for (var i = 0; i < 18; i += 1) {
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+        _modules[i % 3 + _moduleCount - 8 - 3][Math.floor(i / 3)] = mod;
+      }
+    };
+
+    var setupTypeInfo = function(test, maskPattern) {
+
+      var data = (_errorCorrectionLevel << 3) | maskPattern;
+      var bits = QRUtil.getBCHTypeInfo(data);
+
+      // vertical
+      for (var i = 0; i < 15; i += 1) {
+
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+
+        if (i < 6) {
+          _modules[i][8] = mod;
+        } else if (i < 8) {
+          _modules[i + 1][8] = mod;
+        } else {
+          _modules[_moduleCount - 15 + i][8] = mod;
+        }
+      }
+
+      // horizontal
+      for (var i = 0; i < 15; i += 1) {
+
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+
+        if (i < 8) {
+          _modules[8][_moduleCount - i - 1] = mod;
+        } else if (i < 9) {
+          _modules[8][15 - i - 1 + 1] = mod;
+        } else {
+          _modules[8][15 - i - 1] = mod;
+        }
+      }
+
+      // fixed module
+      _modules[_moduleCount - 8][8] = (!test);
+    };
+
+    var mapData = function(data, maskPattern) {
+
+      var inc = -1;
+      var row = _moduleCount - 1;
+      var bitIndex = 7;
+      var byteIndex = 0;
+      var maskFunc = QRUtil.getMaskFunction(maskPattern);
+
+      for (var col = _moduleCount - 1; col > 0; col -= 2) {
+
+        if (col == 6) col -= 1;
+
+        while (true) {
+
+          for (var c = 0; c < 2; c += 1) {
+
+            if (_modules[row][col - c] == null) {
+
+              var dark = false;
+
+              if (byteIndex < data.length) {
+                dark = ( ( (data[byteIndex] >>> bitIndex) & 1) == 1);
+              }
+
+              var mask = maskFunc(row, col - c);
+
+              if (mask) {
+                dark = !dark;
+              }
+
+              _modules[row][col - c] = dark;
+              bitIndex -= 1;
+
+              if (bitIndex == -1) {
+                byteIndex += 1;
+                bitIndex = 7;
+              }
+            }
+          }
+
+          row += inc;
+
+          if (row < 0 || _moduleCount <= row) {
+            row -= inc;
+            inc = -inc;
+            break;
+          }
+        }
+      }
+    };
+
+    var createBytes = function(buffer, rsBlocks) {
+
+      var offset = 0;
+
+      var maxDcCount = 0;
+      var maxEcCount = 0;
+
+      var dcdata = new Array(rsBlocks.length);
+      var ecdata = new Array(rsBlocks.length);
+
+      for (var r = 0; r < rsBlocks.length; r += 1) {
+
+        var dcCount = rsBlocks[r].dataCount;
+        var ecCount = rsBlocks[r].totalCount - dcCount;
+
+        maxDcCount = Math.max(maxDcCount, dcCount);
+        maxEcCount = Math.max(maxEcCount, ecCount);
+
+        dcdata[r] = new Array(dcCount);
+
+        for (var i = 0; i < dcdata[r].length; i += 1) {
+          dcdata[r][i] = 0xff & buffer.getBuffer()[i + offset];
+        }
+        offset += dcCount;
+
+        var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
+        var rawPoly = qrPolynomial(dcdata[r], rsPoly.getLength() - 1);
+
+        var modPoly = rawPoly.mod(rsPoly);
+        ecdata[r] = new Array(rsPoly.getLength() - 1);
+        for (var i = 0; i < ecdata[r].length; i += 1) {
+          var modIndex = i + modPoly.getLength() - ecdata[r].length;
+          ecdata[r][i] = (modIndex >= 0)? modPoly.getAt(modIndex) : 0;
+        }
+      }
+
+      var totalCodeCount = 0;
+      for (var i = 0; i < rsBlocks.length; i += 1) {
+        totalCodeCount += rsBlocks[i].totalCount;
+      }
+
+      var data = new Array(totalCodeCount);
+      var index = 0;
+
+      for (var i = 0; i < maxDcCount; i += 1) {
+        for (var r = 0; r < rsBlocks.length; r += 1) {
+          if (i < dcdata[r].length) {
+            data[index] = dcdata[r][i];
+            index += 1;
+          }
+        }
+      }
+
+      for (var i = 0; i < maxEcCount; i += 1) {
+        for (var r = 0; r < rsBlocks.length; r += 1) {
+          if (i < ecdata[r].length) {
+            data[index] = ecdata[r][i];
+            index += 1;
+          }
+        }
+      }
+
+      return data;
+    };
+
+    var createData = function(typeNumber, errorCorrectionLevel, dataList) {
+
+      var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectionLevel);
+
+      var buffer = qrBitBuffer();
+
+      for (var i = 0; i < dataList.length; i += 1) {
+        var data = dataList[i];
+        buffer.put(data.getMode(), 4);
+        buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+        data.write(buffer);
+      }
+
+      // calc num max data.
+      var totalDataCount = 0;
+      for (var i = 0; i < rsBlocks.length; i += 1) {
+        totalDataCount += rsBlocks[i].dataCount;
+      }
+
+      if (buffer.getLengthInBits() > totalDataCount * 8) {
+        throw 'code length overflow. ('
+          + buffer.getLengthInBits()
+          + '>'
+          + totalDataCount * 8
+          + ')';
+      }
+
+      // end code
+      if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+        buffer.put(0, 4);
+      }
+
+      // padding
+      while (buffer.getLengthInBits() % 8 != 0) {
+        buffer.putBit(false);
+      }
+
+      // padding
+      while (true) {
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(PAD0, 8);
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(PAD1, 8);
+      }
+
+      return createBytes(buffer, rsBlocks);
+    };
+
+    _this.addData = function(data, mode) {
+
+      mode = mode || 'Byte';
+
+      var newData = null;
+
+      switch(mode) {
+      case 'Numeric' :
+        newData = qrNumber(data);
+        break;
+      case 'Alphanumeric' :
+        newData = qrAlphaNum(data);
+        break;
+      case 'Byte' :
+        newData = qr8BitByte(data);
+        break;
+      case 'Kanji' :
+        newData = qrKanji(data);
+        break;
+      default :
+        throw 'mode:' + mode;
+      }
+
+      _dataList.push(newData);
+      _dataCache = null;
+    };
+
+    _this.isDark = function(row, col) {
+      if (row < 0 || _moduleCount <= row || col < 0 || _moduleCount <= col) {
+        throw row + ',' + col;
+      }
+      return _modules[row][col];
+    };
+
+    _this.getModuleCount = function() {
+      return _moduleCount;
+    };
+
+    _this.make = function() {
+      if (_typeNumber < 1) {
+        var typeNumber = 1;
+
+        for (; typeNumber < 40; typeNumber++) {
+          var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, _errorCorrectionLevel);
+          var buffer = qrBitBuffer();
+
+          for (var i = 0; i < _dataList.length; i++) {
+            var data = _dataList[i];
+            buffer.put(data.getMode(), 4);
+            buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+            data.write(buffer);
+          }
+
+          var totalDataCount = 0;
+          for (var i = 0; i < rsBlocks.length; i++) {
+            totalDataCount += rsBlocks[i].dataCount;
+          }
+
+          if (buffer.getLengthInBits() <= totalDataCount * 8) {
+            break;
+          }
+        }
+
+        _typeNumber = typeNumber;
+      }
+
+      makeImpl(false, getBestMaskPattern() );
+    };
+
+    _this.createTableTag = function(cellSize, margin) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var qrHtml = '';
+
+      qrHtml += '<table style="';
+      qrHtml += ' border-width: 0px; border-style: none;';
+      qrHtml += ' border-collapse: collapse;';
+      qrHtml += ' padding: 0px; margin: ' + margin + 'px;';
+      qrHtml += '">';
+      qrHtml += '<tbody>';
+
+      for (var r = 0; r < _this.getModuleCount(); r += 1) {
+
+        qrHtml += '<tr>';
+
+        for (var c = 0; c < _this.getModuleCount(); c += 1) {
+          qrHtml += '<td style="';
+          qrHtml += ' border-width: 0px; border-style: none;';
+          qrHtml += ' border-collapse: collapse;';
+          qrHtml += ' padding: 0px; margin: 0px;';
+          qrHtml += ' width: ' + cellSize + 'px;';
+          qrHtml += ' height: ' + cellSize + 'px;';
+          qrHtml += ' background-color: ';
+          qrHtml += _this.isDark(r, c)? '#000000' : '#ffffff';
+          qrHtml += ';';
+          qrHtml += '"/>';
+        }
+
+        qrHtml += '</tr>';
+      }
+
+      qrHtml += '</tbody>';
+      qrHtml += '</table>';
+
+      return qrHtml;
+    };
+
+    _this.createSvgTag = function(cellSize, margin, alt, title) {
+
+      var opts = {};
+      if (typeof arguments[0] == 'object') {
+        // Called by options.
+        opts = arguments[0];
+        // overwrite cellSize and margin.
+        cellSize = opts.cellSize;
+        margin = opts.margin;
+        alt = opts.alt;
+        title = opts.title;
+      }
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      // Compose alt property surrogate
+      alt = (typeof alt === 'string') ? {text: alt} : alt || {};
+      alt.text = alt.text || null;
+      alt.id = (alt.text) ? alt.id || 'qrcode-description' : null;
+
+      // Compose title property surrogate
+      title = (typeof title === 'string') ? {text: title} : title || {};
+      title.text = title.text || null;
+      title.id = (title.text) ? title.id || 'qrcode-title' : null;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var c, mc, r, mr, qrSvg='', rect;
+
+      rect = 'l' + cellSize + ',0 0,' + cellSize +
+        ' -' + cellSize + ',0 0,-' + cellSize + 'z ';
+
+      qrSvg += '<svg version="1.1" xmlns="http://www.w3.org/2000/svg"';
+      qrSvg += !opts.scalable ? ' width="' + size + 'px" height="' + size + 'px"' : '';
+      qrSvg += ' viewBox="0 0 ' + size + ' ' + size + '" ';
+      qrSvg += ' preserveAspectRatio="xMinYMin meet"';
+      qrSvg += (title.text || alt.text) ? ' role="img" aria-labelledby="' +
+          escapeXml([title.id, alt.id].join(' ').trim() ) + '"' : '';
+      qrSvg += '>';
+      qrSvg += (title.text) ? '<title id="' + escapeXml(title.id) + '">' +
+          escapeXml(title.text) + '</title>' : '';
+      qrSvg += (alt.text) ? '<description id="' + escapeXml(alt.id) + '">' +
+          escapeXml(alt.text) + '</description>' : '';
+      qrSvg += '<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>';
+      qrSvg += '<path d="';
+
+      for (r = 0; r < _this.getModuleCount(); r += 1) {
+        mr = r * cellSize + margin;
+        for (c = 0; c < _this.getModuleCount(); c += 1) {
+          if (_this.isDark(r, c) ) {
+            mc = c*cellSize+margin;
+            qrSvg += 'M' + mc + ',' + mr + rect;
+          }
+        }
+      }
+
+      qrSvg += '" stroke="transparent" fill="black"/>';
+      qrSvg += '</svg>';
+
+      return qrSvg;
+    };
+
+    _this.createDataURL = function(cellSize, margin) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      return createDataURL(size, size, function(x, y) {
+        if (min <= x && x < max && min <= y && y < max) {
+          var c = Math.floor( (x - min) / cellSize);
+          var r = Math.floor( (y - min) / cellSize);
+          return _this.isDark(r, c)? 0 : 1;
+        } else {
+          return 1;
+        }
+      } );
+    };
+
+    _this.createImgTag = function(cellSize, margin, alt) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+
+      var img = '';
+      img += '<img';
+      img += '\u0020src="';
+      img += _this.createDataURL(cellSize, margin);
+      img += '"';
+      img += '\u0020width="';
+      img += size;
+      img += '"';
+      img += '\u0020height="';
+      img += size;
+      img += '"';
+      if (alt) {
+        img += '\u0020alt="';
+        img += escapeXml(alt);
+        img += '"';
+      }
+      img += '/>';
+
+      return img;
+    };
+
+    var escapeXml = function(s) {
+      var escaped = '';
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charAt(i);
+        switch(c) {
+        case '<': escaped += '&lt;'; break;
+        case '>': escaped += '&gt;'; break;
+        case '&': escaped += '&amp;'; break;
+        case '"': escaped += '&quot;'; break;
+        default : escaped += c; break;
+        }
+      }
+      return escaped;
+    };
+
+    var _createHalfASCII = function(margin) {
+      var cellSize = 1;
+      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      var y, x, r1, r2, p;
+
+      var blocks = {
+        '██': '█',
+        '█ ': '▀',
+        ' █': '▄',
+        '  ': ' '
+      };
+
+      var blocksLastLineNoMargin = {
+        '██': '▀',
+        '█ ': '▀',
+        ' █': ' ',
+        '  ': ' '
+      };
+
+      var ascii = '';
+      for (y = 0; y < size; y += 2) {
+        r1 = Math.floor((y - min) / cellSize);
+        r2 = Math.floor((y + 1 - min) / cellSize);
+        for (x = 0; x < size; x += 1) {
+          p = '█';
+
+          if (min <= x && x < max && min <= y && y < max && _this.isDark(r1, Math.floor((x - min) / cellSize))) {
+            p = ' ';
+          }
+
+          if (min <= x && x < max && min <= y+1 && y+1 < max && _this.isDark(r2, Math.floor((x - min) / cellSize))) {
+            p += ' ';
+          }
+          else {
+            p += '█';
+          }
+
+          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+          ascii += (margin < 1 && y+1 >= max) ? blocksLastLineNoMargin[p] : blocks[p];
+        }
+
+        ascii += '\n';
+      }
+
+      if (size % 2 && margin > 0) {
+        return ascii.substring(0, ascii.length - size - 1) + Array(size+1).join('▀');
+      }
+
+      return ascii.substring(0, ascii.length-1);
+    };
+
+    _this.createASCII = function(cellSize, margin) {
+      cellSize = cellSize || 1;
+
+      if (cellSize < 2) {
+        return _createHalfASCII(margin);
+      }
+
+      cellSize -= 1;
+      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      var y, x, r, p;
+
+      var white = Array(cellSize+1).join('██');
+      var black = Array(cellSize+1).join('  ');
+
+      var ascii = '';
+      var line = '';
+      for (y = 0; y < size; y += 1) {
+        r = Math.floor( (y - min) / cellSize);
+        line = '';
+        for (x = 0; x < size; x += 1) {
+          p = 1;
+
+          if (min <= x && x < max && min <= y && y < max && _this.isDark(r, Math.floor((x - min) / cellSize))) {
+            p = 0;
+          }
+
+          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+          line += p ? white : black;
+        }
+
+        for (r = 0; r < cellSize; r += 1) {
+          ascii += line + '\n';
+        }
+      }
+
+      return ascii.substring(0, ascii.length-1);
+    };
+
+    _this.renderTo2dContext = function(context, cellSize) {
+      cellSize = cellSize || 2;
+      var length = _this.getModuleCount();
+      for (var row = 0; row < length; row++) {
+        for (var col = 0; col < length; col++) {
+          context.fillStyle = _this.isDark(row, col) ? 'black' : 'white';
+          context.fillRect(row * cellSize, col * cellSize, cellSize, cellSize);
+        }
+      }
+    }
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrcode.stringToBytes
+  //---------------------------------------------------------------------
+
+  qrcode.stringToBytesFuncs = {
+    'default' : function(s) {
+      var bytes = [];
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charCodeAt(i);
+        bytes.push(c & 0xff);
+      }
+      return bytes;
+    }
+  };
+
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs['default'];
+
+  //---------------------------------------------------------------------
+  // qrcode.createStringToBytes
+  //---------------------------------------------------------------------
+
+  /**
+   * @param unicodeData base64 string of byte array.
+   * [16bit Unicode],[16bit Bytes], ...
+   * @param numChars
+   */
+  qrcode.createStringToBytes = function(unicodeData, numChars) {
+
+    // create conversion map.
+
+    var unicodeMap = function() {
+
+      var bin = base64DecodeInputStream(unicodeData);
+      var read = function() {
+        var b = bin.read();
+        if (b == -1) throw 'eof';
+        return b;
+      };
+
+      var count = 0;
+      var unicodeMap = {};
+      while (true) {
+        var b0 = bin.read();
+        if (b0 == -1) break;
+        var b1 = read();
+        var b2 = read();
+        var b3 = read();
+        var k = String.fromCharCode( (b0 << 8) | b1);
+        var v = (b2 << 8) | b3;
+        unicodeMap[k] = v;
+        count += 1;
+      }
+      if (count != numChars) {
+        throw count + ' != ' + numChars;
+      }
+
+      return unicodeMap;
+    }();
+
+    var unknownChar = '?'.charCodeAt(0);
+
+    return function(s) {
+      var bytes = [];
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charCodeAt(i);
+        if (c < 128) {
+          bytes.push(c);
+        } else {
+          var b = unicodeMap[s.charAt(i)];
+          if (typeof b == 'number') {
+            if ( (b & 0xff) == b) {
+              // 1byte
+              bytes.push(b);
+            } else {
+              // 2bytes
+              bytes.push(b >>> 8);
+              bytes.push(b & 0xff);
+            }
+          } else {
+            bytes.push(unknownChar);
+          }
+        }
+      }
+      return bytes;
+    };
+  };
+
+  //---------------------------------------------------------------------
+  // QRMode
+  //---------------------------------------------------------------------
+
+  var QRMode = {
+    MODE_NUMBER :    1 << 0,
+    MODE_ALPHA_NUM : 1 << 1,
+    MODE_8BIT_BYTE : 1 << 2,
+    MODE_KANJI :     1 << 3
+  };
+
+  //---------------------------------------------------------------------
+  // QRErrorCorrectionLevel
+  //---------------------------------------------------------------------
+
+  var QRErrorCorrectionLevel = {
+    L : 1,
+    M : 0,
+    Q : 3,
+    H : 2
+  };
+
+  //---------------------------------------------------------------------
+  // QRMaskPattern
+  //---------------------------------------------------------------------
+
+  var QRMaskPattern = {
+    PATTERN000 : 0,
+    PATTERN001 : 1,
+    PATTERN010 : 2,
+    PATTERN011 : 3,
+    PATTERN100 : 4,
+    PATTERN101 : 5,
+    PATTERN110 : 6,
+    PATTERN111 : 7
+  };
+
+  //---------------------------------------------------------------------
+  // QRUtil
+  //---------------------------------------------------------------------
+
+  var QRUtil = function() {
+
+    var PATTERN_POSITION_TABLE = [
+      [],
+      [6, 18],
+      [6, 22],
+      [6, 26],
+      [6, 30],
+      [6, 34],
+      [6, 22, 38],
+      [6, 24, 42],
+      [6, 26, 46],
+      [6, 28, 50],
+      [6, 30, 54],
+      [6, 32, 58],
+      [6, 34, 62],
+      [6, 26, 46, 66],
+      [6, 26, 48, 70],
+      [6, 26, 50, 74],
+      [6, 30, 54, 78],
+      [6, 30, 56, 82],
+      [6, 30, 58, 86],
+      [6, 34, 62, 90],
+      [6, 28, 50, 72, 94],
+      [6, 26, 50, 74, 98],
+      [6, 30, 54, 78, 102],
+      [6, 28, 54, 80, 106],
+      [6, 32, 58, 84, 110],
+      [6, 30, 58, 86, 114],
+      [6, 34, 62, 90, 118],
+      [6, 26, 50, 74, 98, 122],
+      [6, 30, 54, 78, 102, 126],
+      [6, 26, 52, 78, 104, 130],
+      [6, 30, 56, 82, 108, 134],
+      [6, 34, 60, 86, 112, 138],
+      [6, 30, 58, 86, 114, 142],
+      [6, 34, 62, 90, 118, 146],
+      [6, 30, 54, 78, 102, 126, 150],
+      [6, 24, 50, 76, 102, 128, 154],
+      [6, 28, 54, 80, 106, 132, 158],
+      [6, 32, 58, 84, 110, 136, 162],
+      [6, 26, 54, 82, 110, 138, 166],
+      [6, 30, 58, 86, 114, 142, 170]
+    ];
+    var G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0);
+    var G18 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0);
+    var G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
+
+    var _this = {};
+
+    var getBCHDigit = function(data) {
+      var digit = 0;
+      while (data != 0) {
+        digit += 1;
+        data >>>= 1;
+      }
+      return digit;
+    };
+
+    _this.getBCHTypeInfo = function(data) {
+      var d = data << 10;
+      while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
+        d ^= (G15 << (getBCHDigit(d) - getBCHDigit(G15) ) );
+      }
+      return ( (data << 10) | d) ^ G15_MASK;
+    };
+
+    _this.getBCHTypeNumber = function(data) {
+      var d = data << 12;
+      while (getBCHDigit(d) - getBCHDigit(G18) >= 0) {
+        d ^= (G18 << (getBCHDigit(d) - getBCHDigit(G18) ) );
+      }
+      return (data << 12) | d;
+    };
+
+    _this.getPatternPosition = function(typeNumber) {
+      return PATTERN_POSITION_TABLE[typeNumber - 1];
+    };
+
+    _this.getMaskFunction = function(maskPattern) {
+
+      switch (maskPattern) {
+
+      case QRMaskPattern.PATTERN000 :
+        return function(i, j) { return (i + j) % 2 == 0; };
+      case QRMaskPattern.PATTERN001 :
+        return function(i, j) { return i % 2 == 0; };
+      case QRMaskPattern.PATTERN010 :
+        return function(i, j) { return j % 3 == 0; };
+      case QRMaskPattern.PATTERN011 :
+        return function(i, j) { return (i + j) % 3 == 0; };
+      case QRMaskPattern.PATTERN100 :
+        return function(i, j) { return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 == 0; };
+      case QRMaskPattern.PATTERN101 :
+        return function(i, j) { return (i * j) % 2 + (i * j) % 3 == 0; };
+      case QRMaskPattern.PATTERN110 :
+        return function(i, j) { return ( (i * j) % 2 + (i * j) % 3) % 2 == 0; };
+      case QRMaskPattern.PATTERN111 :
+        return function(i, j) { return ( (i * j) % 3 + (i + j) % 2) % 2 == 0; };
+
+      default :
+        throw 'bad maskPattern:' + maskPattern;
+      }
+    };
+
+    _this.getErrorCorrectPolynomial = function(errorCorrectLength) {
+      var a = qrPolynomial([1], 0);
+      for (var i = 0; i < errorCorrectLength; i += 1) {
+        a = a.multiply(qrPolynomial([1, QRMath.gexp(i)], 0) );
+      }
+      return a;
+    };
+
+    _this.getLengthInBits = function(mode, type) {
+
+      if (1 <= type && type < 10) {
+
+        // 1 - 9
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 10;
+        case QRMode.MODE_ALPHA_NUM : return 9;
+        case QRMode.MODE_8BIT_BYTE : return 8;
+        case QRMode.MODE_KANJI     : return 8;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else if (type < 27) {
+
+        // 10 - 26
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 12;
+        case QRMode.MODE_ALPHA_NUM : return 11;
+        case QRMode.MODE_8BIT_BYTE : return 16;
+        case QRMode.MODE_KANJI     : return 10;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else if (type < 41) {
+
+        // 27 - 40
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 14;
+        case QRMode.MODE_ALPHA_NUM : return 13;
+        case QRMode.MODE_8BIT_BYTE : return 16;
+        case QRMode.MODE_KANJI     : return 12;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else {
+        throw 'type:' + type;
+      }
+    };
+
+    _this.getLostPoint = function(qrcode) {
+
+      var moduleCount = qrcode.getModuleCount();
+
+      var lostPoint = 0;
+
+      // LEVEL1
+
+      for (var row = 0; row < moduleCount; row += 1) {
+        for (var col = 0; col < moduleCount; col += 1) {
+
+          var sameCount = 0;
+          var dark = qrcode.isDark(row, col);
+
+          for (var r = -1; r <= 1; r += 1) {
+
+            if (row + r < 0 || moduleCount <= row + r) {
+              continue;
+            }
+
+            for (var c = -1; c <= 1; c += 1) {
+
+              if (col + c < 0 || moduleCount <= col + c) {
+                continue;
+              }
+
+              if (r == 0 && c == 0) {
+                continue;
+              }
+
+              if (dark == qrcode.isDark(row + r, col + c) ) {
+                sameCount += 1;
+              }
+            }
+          }
+
+          if (sameCount > 5) {
+            lostPoint += (3 + sameCount - 5);
+          }
+        }
+      };
+
+      // LEVEL2
+
+      for (var row = 0; row < moduleCount - 1; row += 1) {
+        for (var col = 0; col < moduleCount - 1; col += 1) {
+          var count = 0;
+          if (qrcode.isDark(row, col) ) count += 1;
+          if (qrcode.isDark(row + 1, col) ) count += 1;
+          if (qrcode.isDark(row, col + 1) ) count += 1;
+          if (qrcode.isDark(row + 1, col + 1) ) count += 1;
+          if (count == 0 || count == 4) {
+            lostPoint += 3;
+          }
+        }
+      }
+
+      // LEVEL3
+
+      for (var row = 0; row < moduleCount; row += 1) {
+        for (var col = 0; col < moduleCount - 6; col += 1) {
+          if (qrcode.isDark(row, col)
+              && !qrcode.isDark(row, col + 1)
+              &&  qrcode.isDark(row, col + 2)
+              &&  qrcode.isDark(row, col + 3)
+              &&  qrcode.isDark(row, col + 4)
+              && !qrcode.isDark(row, col + 5)
+              &&  qrcode.isDark(row, col + 6) ) {
+            lostPoint += 40;
+          }
+        }
+      }
+
+      for (var col = 0; col < moduleCount; col += 1) {
+        for (var row = 0; row < moduleCount - 6; row += 1) {
+          if (qrcode.isDark(row, col)
+              && !qrcode.isDark(row + 1, col)
+              &&  qrcode.isDark(row + 2, col)
+              &&  qrcode.isDark(row + 3, col)
+              &&  qrcode.isDark(row + 4, col)
+              && !qrcode.isDark(row + 5, col)
+              &&  qrcode.isDark(row + 6, col) ) {
+            lostPoint += 40;
+          }
+        }
+      }
+
+      // LEVEL4
+
+      var darkCount = 0;
+
+      for (var col = 0; col < moduleCount; col += 1) {
+        for (var row = 0; row < moduleCount; row += 1) {
+          if (qrcode.isDark(row, col) ) {
+            darkCount += 1;
+          }
+        }
+      }
+
+      var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
+      lostPoint += ratio * 10;
+
+      return lostPoint;
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // QRMath
+  //---------------------------------------------------------------------
+
+  var QRMath = function() {
+
+    var EXP_TABLE = new Array(256);
+    var LOG_TABLE = new Array(256);
+
+    // initialize tables
+    for (var i = 0; i < 8; i += 1) {
+      EXP_TABLE[i] = 1 << i;
+    }
+    for (var i = 8; i < 256; i += 1) {
+      EXP_TABLE[i] = EXP_TABLE[i - 4]
+        ^ EXP_TABLE[i - 5]
+        ^ EXP_TABLE[i - 6]
+        ^ EXP_TABLE[i - 8];
+    }
+    for (var i = 0; i < 255; i += 1) {
+      LOG_TABLE[EXP_TABLE[i] ] = i;
+    }
+
+    var _this = {};
+
+    _this.glog = function(n) {
+
+      if (n < 1) {
+        throw 'glog(' + n + ')';
+      }
+
+      return LOG_TABLE[n];
+    };
+
+    _this.gexp = function(n) {
+
+      while (n < 0) {
+        n += 255;
+      }
+
+      while (n >= 256) {
+        n -= 255;
+      }
+
+      return EXP_TABLE[n];
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // qrPolynomial
+  //---------------------------------------------------------------------
+
+  function qrPolynomial(num, shift) {
+
+    if (typeof num.length == 'undefined') {
+      throw num.length + '/' + shift;
+    }
+
+    var _num = function() {
+      var offset = 0;
+      while (offset < num.length && num[offset] == 0) {
+        offset += 1;
+      }
+      var _num = new Array(num.length - offset + shift);
+      for (var i = 0; i < num.length - offset; i += 1) {
+        _num[i] = num[i + offset];
+      }
+      return _num;
+    }();
+
+    var _this = {};
+
+    _this.getAt = function(index) {
+      return _num[index];
+    };
+
+    _this.getLength = function() {
+      return _num.length;
+    };
+
+    _this.multiply = function(e) {
+
+      var num = new Array(_this.getLength() + e.getLength() - 1);
+
+      for (var i = 0; i < _this.getLength(); i += 1) {
+        for (var j = 0; j < e.getLength(); j += 1) {
+          num[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i) ) + QRMath.glog(e.getAt(j) ) );
+        }
+      }
+
+      return qrPolynomial(num, 0);
+    };
+
+    _this.mod = function(e) {
+
+      if (_this.getLength() - e.getLength() < 0) {
+        return _this;
+      }
+
+      var ratio = QRMath.glog(_this.getAt(0) ) - QRMath.glog(e.getAt(0) );
+
+      var num = new Array(_this.getLength() );
+      for (var i = 0; i < _this.getLength(); i += 1) {
+        num[i] = _this.getAt(i);
+      }
+
+      for (var i = 0; i < e.getLength(); i += 1) {
+        num[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i) ) + ratio);
+      }
+
+      // recursive call
+      return qrPolynomial(num, 0).mod(e);
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // QRRSBlock
+  //---------------------------------------------------------------------
+
+  var QRRSBlock = function() {
+
+    var RS_BLOCK_TABLE = [
+
+      // L
+      // M
+      // Q
+      // H
+
+      // 1
+      [1, 26, 19],
+      [1, 26, 16],
+      [1, 26, 13],
+      [1, 26, 9],
+
+      // 2
+      [1, 44, 34],
+      [1, 44, 28],
+      [1, 44, 22],
+      [1, 44, 16],
+
+      // 3
+      [1, 70, 55],
+      [1, 70, 44],
+      [2, 35, 17],
+      [2, 35, 13],
+
+      // 4
+      [1, 100, 80],
+      [2, 50, 32],
+      [2, 50, 24],
+      [4, 25, 9],
+
+      // 5
+      [1, 134, 108],
+      [2, 67, 43],
+      [2, 33, 15, 2, 34, 16],
+      [2, 33, 11, 2, 34, 12],
+
+      // 6
+      [2, 86, 68],
+      [4, 43, 27],
+      [4, 43, 19],
+      [4, 43, 15],
+
+      // 7
+      [2, 98, 78],
+      [4, 49, 31],
+      [2, 32, 14, 4, 33, 15],
+      [4, 39, 13, 1, 40, 14],
+
+      // 8
+      [2, 121, 97],
+      [2, 60, 38, 2, 61, 39],
+      [4, 40, 18, 2, 41, 19],
+      [4, 40, 14, 2, 41, 15],
+
+      // 9
+      [2, 146, 116],
+      [3, 58, 36, 2, 59, 37],
+      [4, 36, 16, 4, 37, 17],
+      [4, 36, 12, 4, 37, 13],
+
+      // 10
+      [2, 86, 68, 2, 87, 69],
+      [4, 69, 43, 1, 70, 44],
+      [6, 43, 19, 2, 44, 20],
+      [6, 43, 15, 2, 44, 16],
+
+      // 11
+      [4, 101, 81],
+      [1, 80, 50, 4, 81, 51],
+      [4, 50, 22, 4, 51, 23],
+      [3, 36, 12, 8, 37, 13],
+
+      // 12
+      [2, 116, 92, 2, 117, 93],
+      [6, 58, 36, 2, 59, 37],
+      [4, 46, 20, 6, 47, 21],
+      [7, 42, 14, 4, 43, 15],
+
+      // 13
+      [4, 133, 107],
+      [8, 59, 37, 1, 60, 38],
+      [8, 44, 20, 4, 45, 21],
+      [12, 33, 11, 4, 34, 12],
+
+      // 14
+      [3, 145, 115, 1, 146, 116],
+      [4, 64, 40, 5, 65, 41],
+      [11, 36, 16, 5, 37, 17],
+      [11, 36, 12, 5, 37, 13],
+
+      // 15
+      [5, 109, 87, 1, 110, 88],
+      [5, 65, 41, 5, 66, 42],
+      [5, 54, 24, 7, 55, 25],
+      [11, 36, 12, 7, 37, 13],
+
+      // 16
+      [5, 122, 98, 1, 123, 99],
+      [7, 73, 45, 3, 74, 46],
+      [15, 43, 19, 2, 44, 20],
+      [3, 45, 15, 13, 46, 16],
+
+      // 17
+      [1, 135, 107, 5, 136, 108],
+      [10, 74, 46, 1, 75, 47],
+      [1, 50, 22, 15, 51, 23],
+      [2, 42, 14, 17, 43, 15],
+
+      // 18
+      [5, 150, 120, 1, 151, 121],
+      [9, 69, 43, 4, 70, 44],
+      [17, 50, 22, 1, 51, 23],
+      [2, 42, 14, 19, 43, 15],
+
+      // 19
+      [3, 141, 113, 4, 142, 114],
+      [3, 70, 44, 11, 71, 45],
+      [17, 47, 21, 4, 48, 22],
+      [9, 39, 13, 16, 40, 14],
+
+      // 20
+      [3, 135, 107, 5, 136, 108],
+      [3, 67, 41, 13, 68, 42],
+      [15, 54, 24, 5, 55, 25],
+      [15, 43, 15, 10, 44, 16],
+
+      // 21
+      [4, 144, 116, 4, 145, 117],
+      [17, 68, 42],
+      [17, 50, 22, 6, 51, 23],
+      [19, 46, 16, 6, 47, 17],
+
+      // 22
+      [2, 139, 111, 7, 140, 112],
+      [17, 74, 46],
+      [7, 54, 24, 16, 55, 25],
+      [34, 37, 13],
+
+      // 23
+      [4, 151, 121, 5, 152, 122],
+      [4, 75, 47, 14, 76, 48],
+      [11, 54, 24, 14, 55, 25],
+      [16, 45, 15, 14, 46, 16],
+
+      // 24
+      [6, 147, 117, 4, 148, 118],
+      [6, 73, 45, 14, 74, 46],
+      [11, 54, 24, 16, 55, 25],
+      [30, 46, 16, 2, 47, 17],
+
+      // 25
+      [8, 132, 106, 4, 133, 107],
+      [8, 75, 47, 13, 76, 48],
+      [7, 54, 24, 22, 55, 25],
+      [22, 45, 15, 13, 46, 16],
+
+      // 26
+      [10, 142, 114, 2, 143, 115],
+      [19, 74, 46, 4, 75, 47],
+      [28, 50, 22, 6, 51, 23],
+      [33, 46, 16, 4, 47, 17],
+
+      // 27
+      [8, 152, 122, 4, 153, 123],
+      [22, 73, 45, 3, 74, 46],
+      [8, 53, 23, 26, 54, 24],
+      [12, 45, 15, 28, 46, 16],
+
+      // 28
+      [3, 147, 117, 10, 148, 118],
+      [3, 73, 45, 23, 74, 46],
+      [4, 54, 24, 31, 55, 25],
+      [11, 45, 15, 31, 46, 16],
+
+      // 29
+      [7, 146, 116, 7, 147, 117],
+      [21, 73, 45, 7, 74, 46],
+      [1, 53, 23, 37, 54, 24],
+      [19, 45, 15, 26, 46, 16],
+
+      // 30
+      [5, 145, 115, 10, 146, 116],
+      [19, 75, 47, 10, 76, 48],
+      [15, 54, 24, 25, 55, 25],
+      [23, 45, 15, 25, 46, 16],
+
+      // 31
+      [13, 145, 115, 3, 146, 116],
+      [2, 74, 46, 29, 75, 47],
+      [42, 54, 24, 1, 55, 25],
+      [23, 45, 15, 28, 46, 16],
+
+      // 32
+      [17, 145, 115],
+      [10, 74, 46, 23, 75, 47],
+      [10, 54, 24, 35, 55, 25],
+      [19, 45, 15, 35, 46, 16],
+
+      // 33
+      [17, 145, 115, 1, 146, 116],
+      [14, 74, 46, 21, 75, 47],
+      [29, 54, 24, 19, 55, 25],
+      [11, 45, 15, 46, 46, 16],
+
+      // 34
+      [13, 145, 115, 6, 146, 116],
+      [14, 74, 46, 23, 75, 47],
+      [44, 54, 24, 7, 55, 25],
+      [59, 46, 16, 1, 47, 17],
+
+      // 35
+      [12, 151, 121, 7, 152, 122],
+      [12, 75, 47, 26, 76, 48],
+      [39, 54, 24, 14, 55, 25],
+      [22, 45, 15, 41, 46, 16],
+
+      // 36
+      [6, 151, 121, 14, 152, 122],
+      [6, 75, 47, 34, 76, 48],
+      [46, 54, 24, 10, 55, 25],
+      [2, 45, 15, 64, 46, 16],
+
+      // 37
+      [17, 152, 122, 4, 153, 123],
+      [29, 74, 46, 14, 75, 47],
+      [49, 54, 24, 10, 55, 25],
+      [24, 45, 15, 46, 46, 16],
+
+      // 38
+      [4, 152, 122, 18, 153, 123],
+      [13, 74, 46, 32, 75, 47],
+      [48, 54, 24, 14, 55, 25],
+      [42, 45, 15, 32, 46, 16],
+
+      // 39
+      [20, 147, 117, 4, 148, 118],
+      [40, 75, 47, 7, 76, 48],
+      [43, 54, 24, 22, 55, 25],
+      [10, 45, 15, 67, 46, 16],
+
+      // 40
+      [19, 148, 118, 6, 149, 119],
+      [18, 75, 47, 31, 76, 48],
+      [34, 54, 24, 34, 55, 25],
+      [20, 45, 15, 61, 46, 16]
+    ];
+
+    var qrRSBlock = function(totalCount, dataCount) {
+      var _this = {};
+      _this.totalCount = totalCount;
+      _this.dataCount = dataCount;
+      return _this;
+    };
+
+    var _this = {};
+
+    var getRsBlockTable = function(typeNumber, errorCorrectionLevel) {
+
+      switch(errorCorrectionLevel) {
+      case QRErrorCorrectionLevel.L :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
+      case QRErrorCorrectionLevel.M :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
+      case QRErrorCorrectionLevel.Q :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
+      case QRErrorCorrectionLevel.H :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
+      default :
+        return undefined;
+      }
+    };
+
+    _this.getRSBlocks = function(typeNumber, errorCorrectionLevel) {
+
+      var rsBlock = getRsBlockTable(typeNumber, errorCorrectionLevel);
+
+      if (typeof rsBlock == 'undefined') {
+        throw 'bad rs block @ typeNumber:' + typeNumber +
+            '/errorCorrectionLevel:' + errorCorrectionLevel;
+      }
+
+      var length = rsBlock.length / 3;
+
+      var list = [];
+
+      for (var i = 0; i < length; i += 1) {
+
+        var count = rsBlock[i * 3 + 0];
+        var totalCount = rsBlock[i * 3 + 1];
+        var dataCount = rsBlock[i * 3 + 2];
+
+        for (var j = 0; j < count; j += 1) {
+          list.push(qrRSBlock(totalCount, dataCount) );
+        }
+      }
+
+      return list;
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // qrBitBuffer
+  //---------------------------------------------------------------------
+
+  var qrBitBuffer = function() {
+
+    var _buffer = [];
+    var _length = 0;
+
+    var _this = {};
+
+    _this.getBuffer = function() {
+      return _buffer;
+    };
+
+    _this.getAt = function(index) {
+      var bufIndex = Math.floor(index / 8);
+      return ( (_buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
+    };
+
+    _this.put = function(num, length) {
+      for (var i = 0; i < length; i += 1) {
+        _this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
+      }
+    };
+
+    _this.getLengthInBits = function() {
+      return _length;
+    };
+
+    _this.putBit = function(bit) {
+
+      var bufIndex = Math.floor(_length / 8);
+      if (_buffer.length <= bufIndex) {
+        _buffer.push(0);
+      }
+
+      if (bit) {
+        _buffer[bufIndex] |= (0x80 >>> (_length % 8) );
+      }
+
+      _length += 1;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrNumber
+  //---------------------------------------------------------------------
+
+  var qrNumber = function(data) {
+
+    var _mode = QRMode.MODE_NUMBER;
+    var _data = data;
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _data.length;
+    };
+
+    _this.write = function(buffer) {
+
+      var data = _data;
+
+      var i = 0;
+
+      while (i + 2 < data.length) {
+        buffer.put(strToNum(data.substring(i, i + 3) ), 10);
+        i += 3;
+      }
+
+      if (i < data.length) {
+        if (data.length - i == 1) {
+          buffer.put(strToNum(data.substring(i, i + 1) ), 4);
+        } else if (data.length - i == 2) {
+          buffer.put(strToNum(data.substring(i, i + 2) ), 7);
+        }
+      }
+    };
+
+    var strToNum = function(s) {
+      var num = 0;
+      for (var i = 0; i < s.length; i += 1) {
+        num = num * 10 + chatToNum(s.charAt(i) );
+      }
+      return num;
+    };
+
+    var chatToNum = function(c) {
+      if ('0' <= c && c <= '9') {
+        return c.charCodeAt(0) - '0'.charCodeAt(0);
+      }
+      throw 'illegal char :' + c;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrAlphaNum
+  //---------------------------------------------------------------------
+
+  var qrAlphaNum = function(data) {
+
+    var _mode = QRMode.MODE_ALPHA_NUM;
+    var _data = data;
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _data.length;
+    };
+
+    _this.write = function(buffer) {
+
+      var s = _data;
+
+      var i = 0;
+
+      while (i + 1 < s.length) {
+        buffer.put(
+          getCode(s.charAt(i) ) * 45 +
+          getCode(s.charAt(i + 1) ), 11);
+        i += 2;
+      }
+
+      if (i < s.length) {
+        buffer.put(getCode(s.charAt(i) ), 6);
+      }
+    };
+
+    var getCode = function(c) {
+
+      if ('0' <= c && c <= '9') {
+        return c.charCodeAt(0) - '0'.charCodeAt(0);
+      } else if ('A' <= c && c <= 'Z') {
+        return c.charCodeAt(0) - 'A'.charCodeAt(0) + 10;
+      } else {
+        switch (c) {
+        case ' ' : return 36;
+        case '$' : return 37;
+        case '%' : return 38;
+        case '*' : return 39;
+        case '+' : return 40;
+        case '-' : return 41;
+        case '.' : return 42;
+        case '/' : return 43;
+        case ':' : return 44;
+        default :
+          throw 'illegal char :' + c;
+        }
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qr8BitByte
+  //---------------------------------------------------------------------
+
+  var qr8BitByte = function(data) {
+
+    var _mode = QRMode.MODE_8BIT_BYTE;
+    var _data = data;
+    var _bytes = qrcode.stringToBytes(data);
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _bytes.length;
+    };
+
+    _this.write = function(buffer) {
+      for (var i = 0; i < _bytes.length; i += 1) {
+        buffer.put(_bytes[i], 8);
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrKanji
+  //---------------------------------------------------------------------
+
+  var qrKanji = function(data) {
+
+    var _mode = QRMode.MODE_KANJI;
+    var _data = data;
+
+    var stringToBytes = qrcode.stringToBytesFuncs['SJIS'];
+    if (!stringToBytes) {
+      throw 'sjis not supported.';
+    }
+    !function(c, code) {
+      // self test for sjis support.
+      var test = stringToBytes(c);
+      if (test.length != 2 || ( (test[0] << 8) | test[1]) != code) {
+        throw 'sjis not supported.';
+      }
+    }('\u53cb', 0x9746);
+
+    var _bytes = stringToBytes(data);
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return ~~(_bytes.length / 2);
+    };
+
+    _this.write = function(buffer) {
+
+      var data = _bytes;
+
+      var i = 0;
+
+      while (i + 1 < data.length) {
+
+        var c = ( (0xff & data[i]) << 8) | (0xff & data[i + 1]);
+
+        if (0x8140 <= c && c <= 0x9FFC) {
+          c -= 0x8140;
+        } else if (0xE040 <= c && c <= 0xEBBF) {
+          c -= 0xC140;
+        } else {
+          throw 'illegal char at ' + (i + 1) + '/' + c;
+        }
+
+        c = ( (c >>> 8) & 0xff) * 0xC0 + (c & 0xff);
+
+        buffer.put(c, 13);
+
+        i += 2;
+      }
+
+      if (i < data.length) {
+        throw 'illegal char at ' + (i + 1);
+      }
+    };
+
+    return _this;
+  };
+
+  //=====================================================================
+  // GIF Support etc.
+  //
+
+  //---------------------------------------------------------------------
+  // byteArrayOutputStream
+  //---------------------------------------------------------------------
+
+  var byteArrayOutputStream = function() {
+
+    var _bytes = [];
+
+    var _this = {};
+
+    _this.writeByte = function(b) {
+      _bytes.push(b & 0xff);
+    };
+
+    _this.writeShort = function(i) {
+      _this.writeByte(i);
+      _this.writeByte(i >>> 8);
+    };
+
+    _this.writeBytes = function(b, off, len) {
+      off = off || 0;
+      len = len || b.length;
+      for (var i = 0; i < len; i += 1) {
+        _this.writeByte(b[i + off]);
+      }
+    };
+
+    _this.writeString = function(s) {
+      for (var i = 0; i < s.length; i += 1) {
+        _this.writeByte(s.charCodeAt(i) );
+      }
+    };
+
+    _this.toByteArray = function() {
+      return _bytes;
+    };
+
+    _this.toString = function() {
+      var s = '';
+      s += '[';
+      for (var i = 0; i < _bytes.length; i += 1) {
+        if (i > 0) {
+          s += ',';
+        }
+        s += _bytes[i];
+      }
+      s += ']';
+      return s;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // base64EncodeOutputStream
+  //---------------------------------------------------------------------
+
+  var base64EncodeOutputStream = function() {
+
+    var _buffer = 0;
+    var _buflen = 0;
+    var _length = 0;
+    var _base64 = '';
+
+    var _this = {};
+
+    var writeEncoded = function(b) {
+      _base64 += String.fromCharCode(encode(b & 0x3f) );
+    };
+
+    var encode = function(n) {
+      if (n < 0) {
+        // error.
+      } else if (n < 26) {
+        return 0x41 + n;
+      } else if (n < 52) {
+        return 0x61 + (n - 26);
+      } else if (n < 62) {
+        return 0x30 + (n - 52);
+      } else if (n == 62) {
+        return 0x2b;
+      } else if (n == 63) {
+        return 0x2f;
+      }
+      throw 'n:' + n;
+    };
+
+    _this.writeByte = function(n) {
+
+      _buffer = (_buffer << 8) | (n & 0xff);
+      _buflen += 8;
+      _length += 1;
+
+      while (_buflen >= 6) {
+        writeEncoded(_buffer >>> (_buflen - 6) );
+        _buflen -= 6;
+      }
+    };
+
+    _this.flush = function() {
+
+      if (_buflen > 0) {
+        writeEncoded(_buffer << (6 - _buflen) );
+        _buffer = 0;
+        _buflen = 0;
+      }
+
+      if (_length % 3 != 0) {
+        // padding
+        var padlen = 3 - _length % 3;
+        for (var i = 0; i < padlen; i += 1) {
+          _base64 += '=';
+        }
+      }
+    };
+
+    _this.toString = function() {
+      return _base64;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // base64DecodeInputStream
+  //---------------------------------------------------------------------
+
+  var base64DecodeInputStream = function(str) {
+
+    var _str = str;
+    var _pos = 0;
+    var _buffer = 0;
+    var _buflen = 0;
+
+    var _this = {};
+
+    _this.read = function() {
+
+      while (_buflen < 8) {
+
+        if (_pos >= _str.length) {
+          if (_buflen == 0) {
+            return -1;
+          }
+          throw 'unexpected end of file./' + _buflen;
+        }
+
+        var c = _str.charAt(_pos);
+        _pos += 1;
+
+        if (c == '=') {
+          _buflen = 0;
+          return -1;
+        } else if (c.match(/^\s$/) ) {
+          // ignore if whitespace.
+          continue;
+        }
+
+        _buffer = (_buffer << 6) | decode(c.charCodeAt(0) );
+        _buflen += 6;
+      }
+
+      var n = (_buffer >>> (_buflen - 8) ) & 0xff;
+      _buflen -= 8;
+      return n;
+    };
+
+    var decode = function(c) {
+      if (0x41 <= c && c <= 0x5a) {
+        return c - 0x41;
+      } else if (0x61 <= c && c <= 0x7a) {
+        return c - 0x61 + 26;
+      } else if (0x30 <= c && c <= 0x39) {
+        return c - 0x30 + 52;
+      } else if (c == 0x2b) {
+        return 62;
+      } else if (c == 0x2f) {
+        return 63;
+      } else {
+        throw 'c:' + c;
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // gifImage (B/W)
+  //---------------------------------------------------------------------
+
+  var gifImage = function(width, height) {
+
+    var _width = width;
+    var _height = height;
+    var _data = new Array(width * height);
+
+    var _this = {};
+
+    _this.setPixel = function(x, y, pixel) {
+      _data[y * _width + x] = pixel;
+    };
+
+    _this.write = function(out) {
+
+      //---------------------------------
+      // GIF Signature
+
+      out.writeString('GIF87a');
+
+      //---------------------------------
+      // Screen Descriptor
+
+      out.writeShort(_width);
+      out.writeShort(_height);
+
+      out.writeByte(0x80); // 2bit
+      out.writeByte(0);
+      out.writeByte(0);
+
+      //---------------------------------
+      // Global Color Map
+
+      // black
+      out.writeByte(0x00);
+      out.writeByte(0x00);
+      out.writeByte(0x00);
+
+      // white
+      out.writeByte(0xff);
+      out.writeByte(0xff);
+      out.writeByte(0xff);
+
+      //---------------------------------
+      // Image Descriptor
+
+      out.writeString(',');
+      out.writeShort(0);
+      out.writeShort(0);
+      out.writeShort(_width);
+      out.writeShort(_height);
+      out.writeByte(0);
+
+      //---------------------------------
+      // Local Color Map
+
+      //---------------------------------
+      // Raster Data
+
+      var lzwMinCodeSize = 2;
+      var raster = getLZWRaster(lzwMinCodeSize);
+
+      out.writeByte(lzwMinCodeSize);
+
+      var offset = 0;
+
+      while (raster.length - offset > 255) {
+        out.writeByte(255);
+        out.writeBytes(raster, offset, 255);
+        offset += 255;
+      }
+
+      out.writeByte(raster.length - offset);
+      out.writeBytes(raster, offset, raster.length - offset);
+      out.writeByte(0x00);
+
+      //---------------------------------
+      // GIF Terminator
+      out.writeString(';');
+    };
+
+    var bitOutputStream = function(out) {
+
+      var _out = out;
+      var _bitLength = 0;
+      var _bitBuffer = 0;
+
+      var _this = {};
+
+      _this.write = function(data, length) {
+
+        if ( (data >>> length) != 0) {
+          throw 'length over';
+        }
+
+        while (_bitLength + length >= 8) {
+          _out.writeByte(0xff & ( (data << _bitLength) | _bitBuffer) );
+          length -= (8 - _bitLength);
+          data >>>= (8 - _bitLength);
+          _bitBuffer = 0;
+          _bitLength = 0;
+        }
+
+        _bitBuffer = (data << _bitLength) | _bitBuffer;
+        _bitLength = _bitLength + length;
+      };
+
+      _this.flush = function() {
+        if (_bitLength > 0) {
+          _out.writeByte(_bitBuffer);
+        }
+      };
+
+      return _this;
+    };
+
+    var getLZWRaster = function(lzwMinCodeSize) {
+
+      var clearCode = 1 << lzwMinCodeSize;
+      var endCode = (1 << lzwMinCodeSize) + 1;
+      var bitLength = lzwMinCodeSize + 1;
+
+      // Setup LZWTable
+      var table = lzwTable();
+
+      for (var i = 0; i < clearCode; i += 1) {
+        table.add(String.fromCharCode(i) );
+      }
+      table.add(String.fromCharCode(clearCode) );
+      table.add(String.fromCharCode(endCode) );
+
+      var byteOut = byteArrayOutputStream();
+      var bitOut = bitOutputStream(byteOut);
+
+      // clear code
+      bitOut.write(clearCode, bitLength);
+
+      var dataIndex = 0;
+
+      var s = String.fromCharCode(_data[dataIndex]);
+      dataIndex += 1;
+
+      while (dataIndex < _data.length) {
+
+        var c = String.fromCharCode(_data[dataIndex]);
+        dataIndex += 1;
+
+        if (table.contains(s + c) ) {
+
+          s = s + c;
+
+        } else {
+
+          bitOut.write(table.indexOf(s), bitLength);
+
+          if (table.size() < 0xfff) {
+
+            if (table.size() == (1 << bitLength) ) {
+              bitLength += 1;
+            }
+
+            table.add(s + c);
+          }
+
+          s = c;
+        }
+      }
+
+      bitOut.write(table.indexOf(s), bitLength);
+
+      // end code
+      bitOut.write(endCode, bitLength);
+
+      bitOut.flush();
+
+      return byteOut.toByteArray();
+    };
+
+    var lzwTable = function() {
+
+      var _map = {};
+      var _size = 0;
+
+      var _this = {};
+
+      _this.add = function(key) {
+        if (_this.contains(key) ) {
+          throw 'dup key:' + key;
+        }
+        _map[key] = _size;
+        _size += 1;
+      };
+
+      _this.size = function() {
+        return _size;
+      };
+
+      _this.indexOf = function(key) {
+        return _map[key];
+      };
+
+      _this.contains = function(key) {
+        return typeof _map[key] != 'undefined';
+      };
+
+      return _this;
+    };
+
+    return _this;
+  };
+
+  var createDataURL = function(width, height, getPixel) {
+    var gif = gifImage(width, height);
+    for (var y = 0; y < height; y += 1) {
+      for (var x = 0; x < width; x += 1) {
+        gif.setPixel(x, y, getPixel(x, y) );
+      }
+    }
+
+    var b = byteArrayOutputStream();
+    gif.write(b);
+
+    var base64 = base64EncodeOutputStream();
+    var bytes = b.toByteArray();
+    for (var i = 0; i < bytes.length; i += 1) {
+      base64.writeByte(bytes[i]);
+    }
+    base64.flush();
+
+    return 'data:image/gif;base64,' + base64;
+  };
+
+  //---------------------------------------------------------------------
+  // returns qrcode function.
+
+  return qrcode;
+}();
+
+// multibyte support
+!function() {
+
+  qrcode.stringToBytesFuncs['UTF-8'] = function(s) {
+    // http://stackoverflow.com/questions/18729405/how-to-convert-utf8-string-to-byte-array
+    function toUTF8Array(str) {
+      var utf8 = [];
+      for (var i=0; i < str.length; i++) {
+        var charcode = str.charCodeAt(i);
+        if (charcode < 0x80) utf8.push(charcode);
+        else if (charcode < 0x800) {
+          utf8.push(0xc0 | (charcode >> 6),
+              0x80 | (charcode & 0x3f));
+        }
+        else if (charcode < 0xd800 || charcode >= 0xe000) {
+          utf8.push(0xe0 | (charcode >> 12),
+              0x80 | ((charcode>>6) & 0x3f),
+              0x80 | (charcode & 0x3f));
+        }
+        // surrogate pair
+        else {
+          i++;
+          // UTF-16 encodes 0x10000-0x10FFFF by
+          // subtracting 0x10000 and splitting the
+          // 20 bits of 0x0-0xFFFFF into two halves
+          charcode = 0x10000 + (((charcode & 0x3ff)<<10)
+            | (str.charCodeAt(i) & 0x3ff));
+          utf8.push(0xf0 | (charcode >>18),
+              0x80 | ((charcode>>12) & 0x3f),
+              0x80 | ((charcode>>6) & 0x3f),
+              0x80 | (charcode & 0x3f));
+        }
+      }
+      return utf8;
+    }
+    return toUTF8Array(s);
+  };
+
+}();
+
+(function (factory) {
+  if (typeof define === 'function' && define.amd) {
+      define([], factory);
+  } else if (typeof exports === 'object') {
+      module.exports = factory();
+  }
+}(function () {
+    return qrcode;
+}));
+var SC = (function(){
+  var ROWS=[697,770,852,941], COLS=[1209,1336,1477,1633];
+  var TONE=0.14, GAP=0.10, LEN=7; // 6 data symbols + checksum
+  function checksum(s){var t=0;for(var i=0;i<s.length;i++)t+=s[i]*(i+3);return t%16;}
+  function codeToSymbols(hex){var s=[];for(var i=0;i<6;i++)s.push(parseInt(hex[i],16));s.push(checksum(s));return s;}
+  function encode(hex, sr){
+    var syms=codeToSymbols(hex), n=Math.round((TONE+GAP)*sr), lead=Math.round(0.2*sr);
+    var out=new Float32Array(lead+n*syms.length+lead), p=lead;
+    for(var k=0;k<syms.length;k++){
+      var f1=ROWS[syms[k]>>2], f2=COLS[syms[k]&3], tn=Math.round(TONE*sr), fade=Math.round(0.008*sr);
+      for(var i=0;i<tn;i++){
+        var env=Math.min(1,i/fade,(tn-i)/fade);
+        out[p+i]=0.45*env*(Math.sin(2*Math.PI*f1*i/sr)+Math.sin(2*Math.PI*f2*i/sr))/2*2*0.5+0;
+      }
+      p+=n;
+    }
+    return out;
+  }
+  function goertzel(buf,f,sr){
+    var w=2*Math.PI*f/sr,c=2*Math.cos(w),s0=0,s1=0,s2=0;
+    for(var i=0;i<buf.length;i++){s0=buf[i]+c*s1-s2;s2=s1;s1=s0;}
+    return s1*s1+s2*s2-c*s1*s2;
+  }
+  function Decoder(sr,onCode){
+    var hist=[],last=-1,run=0,emitted=false,silent=0;
+    this.block=function(buf){
+      var e=0;for(var i=0;i<buf.length;i++)e+=buf[i]*buf[i];
+      e/=buf.length;
+      var sym=-1;
+      if(e>1e-5){
+        var r=ROWS.map(function(f){return goertzel(buf,f,sr);}), c=COLS.map(function(f){return goertzel(buf,f,sr);});
+        var ri=r.indexOf(Math.max.apply(null,r)), ci=c.indexOf(Math.max.apply(null,c));
+        var rs=r.slice().sort(function(a,b){return b-a;}), cs=c.slice().sort(function(a,b){return b-a;});
+        var tot=e*buf.length*buf.length/2;
+        if(rs[0]>2*rs[1] && cs[0]>2*cs[1] && rs[0]+cs[0]>0.25*tot*0.5) sym=ri*4+ci;
+      }
+      if(sym<0){silent++; if(silent>=2){hist=hist.length&&silent>25?[]:hist;} last=-1;run=0;return;}
+      silent=0;
+      if(sym===last){run++;}else{last=sym;run=1;}
+      if(run===2){
+        hist.push(sym); if(hist.length>LEN)hist.shift();
+        if(hist.length===LEN && checksum(hist.slice(0,6))===hist[6]){
+          var hex=hist.slice(0,6).map(function(x){return x.toString(16);}).join('');
+          hist=[]; onCode(hex);
+        }
+      }
+    };
+  }
+  return {encode:encode,Decoder:Decoder,checksum:checksum};
+})();
+var XL=(function(){
+  var T=null;function crcT(){if(T)return T;T=new Uint32Array(256);for(var n=0;n<256;n++){var c=n;for(var k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;T[n]=c>>>0;}return T;}
+  function crc(b){var t=crcT(),c=0xFFFFFFFF;for(var i=0;i<b.length;i++)c=t[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+  function u16(a,v){a.push(v&255,(v>>>8)&255);}function u32(a,v){a.push(v&255,(v>>>8)&255,(v>>>16)&255,(v>>>24)&255);}
+  function zip(files){
+    var enc=new TextEncoder(),out=[],cen=[],off=0;
+    files.forEach(function(f){
+      var name=enc.encode(f[0]),data=enc.encode(f[1]),cr=crc(data),h=[];
+      u32(h,0x04034b50);u16(h,20);u16(h,0x0800);u16(h,0);u16(h,0);u16(h,0x21);u32(h,cr);u32(h,data.length);u32(h,data.length);u16(h,name.length);u16(h,0);
+      out.push(Uint8Array.from(h),name,data);
+      var c=[];u32(c,0x02014b50);u16(c,20);u16(c,20);u16(c,0x0800);u16(c,0);u16(c,0);u16(c,0x21);u32(c,cr);u32(c,data.length);u32(c,data.length);u16(c,name.length);u16(c,0);u16(c,0);u16(c,0);u16(c,0);u32(c,0);u32(c,off);
+      cen.push(Uint8Array.from(c),name);
+      off+=h.length+name.length+data.length;
+    });
+    var cs=0;cen.forEach(function(x){cs+=x.length;});
+    var e=[];u32(e,0x06054b50);u16(e,0);u16(e,0);u16(e,files.length);u16(e,files.length);u32(e,cs);u32(e,off);u16(e,0);
+    var parts=out.concat(cen,[Uint8Array.from(e)]),tot=0;parts.forEach(function(p){tot+=p.length;});
+    var res=new Uint8Array(tot),p=0;parts.forEach(function(x){res.set(x,p);p+=x.length;});return res;
+  }
+  function esc(s){return String(s==null?'':s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+  function col(i){return String.fromCharCode(65+i);}
+  function cell(r,c,v,st){
+    var ref=col(c)+r;
+    if(typeof v==='number')return '<c r="'+ref+'" s="'+st+'"><v>'+v+'</v></c>';
+    return '<c r="'+ref+'" s="'+st+'" t="inlineStr"><is><t xml:space="preserve">'+esc(v)+'</t></is></c>';
+  }
+  // rows: array of arrays (first = header). widths: array of numbers
+  function build(rows,widths,sheetName){
+    var sd='';rows.forEach(function(r,ri){sd+='<row r="'+(ri+1)+'">'+r.map(function(v,ci){return cell(ri+1,ci,v,ri===0?1:2);}).join('')+'</row>';});
+    var cols='<cols>'+widths.map(function(w,i){return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>';}).join('')+'</cols>';
+    var sheet='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'+cols+'<sheetData>'+sd+'</sheetData></worksheet>';
+    var styles='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1D4ED8"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    var files=[
+      ['[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+      ['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ['xl/workbook.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="'+esc(sheetName||'Attendance')+'" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+      ['xl/_rels/workbook.xml.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+      ['xl/styles.xml',styles],['xl/worksheets/sheet1.xml',sheet]];
+    return zip(files);
+  }
+  return {build:build};
+})();
+
+function $(i){return document.getElementById(i);}
+var API='https://script.google.com/macros/s/AKfycbwv8iMl6uuA3QlgoAqmUIMyZ0xslxNbaCNYYTyqZ3ZbRHOeUI0rQ4tV3NWsK5-olX0N/exec';
+function run(fn){var a=[].slice.call(arguments,1);return fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn:fn,args:a})}).then(function(r){return r.json();});}
+function ls(k,v){try{if(v===undefined)return localStorage.getItem(k);if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v);}catch(e){}return null;}
+function ck(k,v){try{if(v===undefined){var m=document.cookie.match(new RegExp('(?:^|; )'+k+'=([^;]*)'));return m?decodeURIComponent(m[1]):null;}document.cookie=k+'='+encodeURIComponent(v)+'; max-age=315360000; path=/; SameSite=Lax';}catch(e){}return null;}
+function devId(){var d=ls('att_dev')||ck('att_dev');if(!d){d=(self.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Math.random()).slice(2)+Date.now();}ls('att_dev',d);ck('att_dev',d);return d;}
+function fp(){try{var t=[navigator.userAgent,screen.width+'x'+screen.height,screen.colorDepth,navigator.language,navigator.hardwareConcurrency,Intl.DateTimeFormat().resolvedOptions().timeZone].join('|'),x=5381;for(var i=0;i<t.length;i++)x=((x*33)^t.charCodeAt(i))>>>0;return x.toString(36);}catch(e){return '';}}
+function msg(el,t,c){el.textContent=t;el.className='msg show '+(c||'info');}
+function view(v){['home','student','auth','doc','owner'].forEach(function(x){$('v-'+x).className=x===v?'':'hide';});}
 var qs=new URLSearchParams(location.search),SID=qs.get('s');
 function sget(k){var v=ls(k);if(v)return v;try{return sessionStorage.getItem(k);}catch(e){return null;}}
 function sset(k,v,rem){ls(k,null);try{sessionStorage.removeItem(k);}catch(e){}if(v===null)return;if(rem)ls(k,v);else{try{sessionStorage.setItem(k,v);}catch(e){}}}
@@ -2734,13 +5457,28 @@ $('selftest').onclick=function(e){e.preventDefault();var sr=48000,ok=0,n=5;
     for(var i2=0;i2<sig.length;i2++)sig[i2]+=(Math.random()*2-1)*0.1;
     for(var p=0;p+2048<=sig.length;p+=2048)d.block(sig.subarray(p,p+2048));if(got===code)ok++;}
   $('stres').textContent=' نتيجة: '+ok+'/'+n+' صح';};
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+async function oList(){var m=$('o-msg');try{var r=await run('listCodes',$('o-key').value);if(!r.ok){msg(m,r.msg||'خطأ','bad');return;}
+var t='<table style="width:100%;font-size:13px"><tr><th>الدكتور</th><th>الكود</th><th>الحالة</th><th></th></tr>';
+r.codes.forEach(function(c){var st=c.revoked?'ملغي':(c.used?'استُخدم: '+esc(c.usedBy):'متاح');
+t+='<tr><td>'+esc(c.label)+'</td><td dir="ltr">'+esc(c.code)+'</td><td>'+st+'</td><td>'+((!c.used&&!c.revoked)?'<button class="sec" data-rv="'+esc(c.code)+'">إلغاء</button>':'')+'</td></tr>';});
+$('o-tbl').innerHTML=t+'</table>';
+[].forEach.call($('o-tbl').querySelectorAll('[data-rv]'),function(b){b.onclick=async function(){await run('revokeCode',$('o-key').value,b.getAttribute('data-rv'));oList();};});
+}catch(e){msg(m,'خطأ في الاتصال','bad');}}
+$('o-new').onclick=async function(){var m=$('o-msg');try{var r=await run('issueCode',$('o-key').value,$('o-label').value);if(!r.ok){msg(m,r.msg||'خطأ','bad');return;}
+$('o-new-code').textContent=r.code;msg(m,'الكود ده يتستخدم مرة واحدة. ابعته للدكتور.','info');oList();}catch(e){msg(m,'خطأ في الاتصال','bad');}};
+$('o-list').onclick=oList;
 // ---------- boot ----------
 if(SID)initStudent();
+else if(location.hash==='#owner'){view('owner');}
 else if(location.hash==='#doctor'||token){ if(token)initDoctor();else view('auth'); }
 else view('home');
 </script><div id="bigqr" style="display:none"><button id="bigx" type="button">✕ إغلاق</button><div class="bq"><div class="bt">بوابة الشبراوي</div><div id="bigsvg"></div><div class="bs">امسح الباركود بكاميرا الموبايل لتسجيل الحضور</div></div></div>
 <script>
 (function(){var o=document.getElementById('bigqr');
+document.getElementById('d-copy').onclick=function(){var b=this,u=document.getElementById('d-link').textContent;if(!u)return;function ok(){b.textContent='تم النسخ ✓';setTimeout(function(){b.textContent='نسخ الرابط';},2000);}
+function fb(){var t=document.createElement('textarea');t.value=u;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();try{document.execCommand('copy');}catch(e){}document.body.removeChild(t);ok();}
+if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(u).then(ok,fb);}else fb();};
 document.getElementById('d-big').onclick=function(){var s=document.querySelector('#d-qr svg');if(!s)return;document.getElementById('bigsvg').innerHTML=s.outerHTML;o.style.display='flex';if(o.requestFullscreen){try{o.requestFullscreen();}catch(e){}}};
 function cl(){o.style.display='none';if(document.fullscreenElement&&document.exitFullscreen){try{document.exitFullscreen();}catch(e){}}}
 document.getElementById('bigx').onclick=cl;o.onclick=function(e){if(e.target===o)cl();};
