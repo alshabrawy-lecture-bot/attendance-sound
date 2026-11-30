@@ -65,7 +65,7 @@ footer{text-align:center;color:var(--mu);font-size:12px;margin-top:18px}footer a
 <div id="f-signup" class="hide"><label>كود الدعوة</label><input id="a-inv" dir="ltr" autocomplete="off"><label>الاسم (هيظهر للطلبة)</label><input id="a-name" autocomplete="name"></div>
 <label>اسم المستخدم</label><input id="a-user" dir="ltr" autocomplete="username" autocapitalize="none">
 <label>كلمة السر</label><input id="a-pw" type="password" dir="ltr" autocomplete="current-password">
-<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="a-rem" checked style="width:auto"> تذكرني على الجهاز ده (30 يوم)</label>
+<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="a-rem" checked style="width:auto"> خليني مسجل دخول على الجهاز ده</label>
 <button class="full" id="a-go">دخول</button><div id="a-msg" class="msg"></div></div></section>
 <!-- doctor dashboard -->
 <section id="v-doc" class="hide">
@@ -2573,7 +2573,7 @@ async function refresh(){
 }
 function stopAudio(){clearInterval(playT);clearInterval(codeT);playT=codeT=null;curCode=null;}
 async function startAudioLoop(){
-  audio=audio||new (window.AudioContext||window.webkitAudioContext)();await audio.resume();stopAudio();
+  audio=audio||new (window.AudioContext||window.webkitAudioContext)();await Promise.race([audio.resume(),new Promise(function(r){setTimeout(r,2000);})]);stopAudio();
   async function newCode(){var c=await run('code',token,cur.id);if(c.ok)curCode=c.code;}
   function play(){if(!curCode)return;var sig=SC.encode(curCode,audio.sampleRate),b=audio.createBuffer(1,sig.length,audio.sampleRate);b.copyToChannel(sig,0);
     var s=audio.createBufferSource();s.buffer=b;s.connect(audio.destination);s.start();}
@@ -2581,6 +2581,7 @@ async function startAudioLoop(){
   soundUI();$('d-audiohint').textContent='الصوت شغال. سيب الصفحة مفتوحة والصوت عالي. الكود بيتغير تلقائي. اضغط إيقاف لما تحب.';
 }
 $('d-sound').onclick=async function(){var btn=$('d-sound');btn.disabled=true;
+  if(!playT){try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume();}catch(e){}}
   try{if(playT){var r=await run('setSound',token,cur.id,false);stopAudio();srvSound=false;soundUI();$('d-audiohint').textContent='الصوت اتوقف. الطلبة مش هيقدروا يسجلوا لحد ما تشغله تاني.';}
   else{var r2=await run('setSound',token,cur.id,true);if(r2.auth===false){logout();return;}if(!r2.ok){alert(r2.msg);return;}srvSound=true;await startAudioLoop();}}
   catch(e){alert('خطأ في الاتصال');}finally{btn.disabled=false;soundUI();}};
