@@ -216,7 +216,12 @@ footer,footer a{color:var(--gd2);opacity:1}
 <p class="hint" id="d-audiohint">الصوت مش بيشتغل لوحده. اضغط "تشغيل الصوت" وقت ما تحب، والطلبة مش هيقدروا يسجلوا غير والصوت شغال.</p>
 <h3 style="margin-top:16px">الحاضرين</h3><div class="tbl"><table><thead><tr><th>#</th><th>الاسم</th><th>الرقم الجامعي</th><th>الكلية</th><th>الفرقة</th><th>الوقت</th></tr></thead><tbody id="d-rows"></tbody></table></div></div></div></div>
 <div class="card"><h3>محاضراتي السابقة</h3><div class="tbl"><table><thead><tr><th>المحاضرة</th><th>التاريخ</th><th>الحضور</th><th></th></tr></thead><tbody id="d-hist"></tbody></table></div>
-<div class="actions"><button class="sec" id="d-logout">تسجيل خروج</button></div></div>
+<div class="card hide" id="d-view"><h3 id="v-title"></h3><p class="sub" id="v-sub"></p>
+<input id="v-q" placeholder="ابحث بالاسم أو الرقم الجامعي أو الكلية" style="margin-bottom:10px">
+<div class="tbl"><table><thead><tr><th>#</th><th>الاسم</th><th>الرقم الجامعي</th><th>الكلية</th><th>الفرقة</th><th>الوقت</th></tr></thead><tbody id="v-rows"></tbody></table></div>
+<p class="sub" id="v-empty"></p>
+<div class="actions"><button id="v-xl">تحميل Excel (.xlsx)</button><button class="sec" id="v-close">إغلاق</button></div></div>
+<div class="card"><div class="actions"><button class="sec" id="d-logout">تسجيل خروج</button></div></div>
 </section>
 <footer>المهندس زياد السيد الشبراوي<br><span dir="ltr" style="display:inline-block;font-weight:600;letter-spacing:.3px">Eng. Ziyad El-Sayed El-Shabrawey</span><br><a href="#" id="selftest" style="display:none">اختبار الصوت الداخلي</a> <span id="stres"></span></footer>
 </main>
@@ -2687,10 +2692,22 @@ async function initDoctor(){
   var act=(r.sessions||[]).filter(function(s){return s.active;})[0];
   if(act)openSession(act.id,act.lecture);else{$('d-new').className='card';$('d-live').className='hide';}
 }
+function fmtD(ms){try{var P={};new Intl.DateTimeFormat('en-US',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit',hour:'numeric',minute:'2-digit',hour12:true}).formatToParts(new Date(ms)).forEach(function(x){P[x.type]=x.value;});
+  return P.year+'-'+P.month+'-'+P.day+' '+P.hour+':'+P.minute+' '+(P.dayPeriod==='PM'?'م':'ص');}catch(e){return '';}}
+function fmtT(t){var m=/(\d{1,2}):(\d{2})/.exec(String(t||'').slice(10));if(!m)return String(t||'');var H=+m[1];return ((H%12)||12)+':'+m[2]+' '+(H>=12?'م':'ص');}
+var vData=null;
+function vRender(){var q=$('v-q').value.trim().toLowerCase(),b=$('v-rows');b.innerHTML='';if(!vData)return;
+  var rs=vData.rows.filter(function(x){return !q||[x.name,x.id,x.faculty,x.year].join(' ').toLowerCase().indexOf(q)>=0;});
+  rs.forEach(function(x,i){var tr=document.createElement('tr');[String(i+1),x.name,x.id,x.faculty,x.year,fmtT(x.time)].forEach(function(t){tr.appendChild(esc(t));});b.appendChild(tr);});
+  $('v-empty').textContent=rs.length?'':(vData.rows.length?'مفيش نتيجة للبحث':'مفيش حضور في المحاضرة دي');}
+async function viewLec(s){var v=$('d-view');v.className='card';$('v-title').textContent=s.lecture;$('v-sub').textContent=fmtD(s.started)+' · '+(s.count||0)+' حاضر';$('v-q').value='';vData=null;$('v-rows').innerHTML='';$('v-empty').textContent='بيحمّل...';
+  $('v-xl').onclick=function(){download(s.id);};v.scrollIntoView({behavior:'smooth',block:'nearest'});
+  try{var r=await run('exportRows',token,s.id);if(r.auth===false){logout();return;}if(!r.ok){$('v-empty').textContent=r.msg||'خطأ';return;}vData=r;$('v-sub').textContent=fmtD(s.started)+' · '+r.rows.length+' حاضر';vRender();}catch(e){$('v-empty').textContent='مشكلة في الاتصال';}}
+$('v-q').oninput=vRender;$('v-close').onclick=function(){$('d-view').className='card hide';};
 function renderHist(list){var b=$('d-hist');b.innerHTML='';
   if(!list.length){var tr=document.createElement('tr');var td=esc('لسه مفيش محاضرات');td.colSpan=4;tr.appendChild(td);b.appendChild(tr);return;}
-  list.forEach(function(s){var tr=document.createElement('tr');tr.appendChild(esc(s.lecture));tr.appendChild(esc(new Date(s.started).toLocaleString('ar-EG')));tr.appendChild(esc(String(s.count||0)));
-    var td=document.createElement('td'),bt=document.createElement('button');bt.className='sec';bt.textContent='تحميل Excel';bt.onclick=function(){download(s.id);};td.appendChild(bt);tr.appendChild(td);b.appendChild(tr);});}
+  list.forEach(function(s){var tr=document.createElement('tr');tr.style.cursor='pointer';tr.onclick=function(){viewLec(s);};tr.appendChild(esc(s.lecture));var dt=esc(fmtD(s.started));dt.style.whiteSpace='nowrap';tr.appendChild(dt);tr.appendChild(esc(String(s.count||0)));
+    var td=document.createElement('td'),bt=document.createElement('button');bt.className='sec';bt.textContent='تحميل Excel';bt.onclick=function(e){e.stopPropagation();download(s.id);};td.appendChild(bt);tr.appendChild(td);b.appendChild(tr);});}
 $('d-start').onclick=async function(){
   var m=$('d-msg');$('d-start').disabled=true;
   try{var r=await run('startSession',token,$('d-lec').value);
