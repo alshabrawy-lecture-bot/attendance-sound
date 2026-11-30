@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><base target="_top"><meta charset="utf-8">
+<style>
+body{font-family:system-ui,Arial;max-width:480px;margin:0 auto;padding:16px;background:#f4f6fa;color:#1c2330}
+h1{font-size:20px}.card{background:#fff;border-radius:12px;padding:16px;margin:12px 0;box-shadow:0 1px 4px #0002}
+button{font-size:17px;padding:12px 18px;border:0;border-radius:10px;background:#1a73e8;color:#fff;width:100%;margin-top:8px}
+button.alt{background:#5f6b7a}input{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin-top:6px}
+#msg,#tmsg{margin-top:10px;font-size:17px;min-height:24px}.ok{color:#0a7d33}.bad{color:#c5221f}.big{font-size:34px;letter-spacing:4px;direction:ltr;text-align:center}
+a{color:#1a73e8}
+</style></head><body>
+<div class="card"><button class="alt" id="bs">أنا طالب</button><button class="alt" id="bt">أنا الدكتور</button></div>
+<div id="student" class="card" style="display:none">
+<h1>تسجيل الحضور</h1>
+<label>الرقم الجامعي</label><input id="sid" inputmode="numeric" placeholder="225102143">
+<button id="go">سجل حضوري (هيفتح الميكروفون)</button>
+<div id="msg"></div></div>
+<div id="teacher" class="card" style="display:none">
+<h1>صفحة الدكتور</h1>
+<label>مفتاح الدكتور</label><input id="tkey" type="password" dir="ltr">
+<label>اسم المحاضرة</label><input id="lec" value="Lecture 1">
+<button id="tstart">ابدأ وشغّل الصوت</button><button class="alt" id="tstop" style="display:none">وقف</button>
+<div id="tmsg"></div><div id="tlink"></div></div>
+<div class="card" style="font-size:13px;color:#5f6b7a">نسخة تجريبية. <a href="#" id="selftest">اختبار الصوت الداخلي</a> <span id="stres"></span></div>
+<script>
+var SC = (function(){
+  var ROWS=[697,770,852,941], COLS=[1209,1336,1477,1633];
+  var TONE=0.14, GAP=0.10, LEN=7; // 6 data symbols + checksum
+  function checksum(s){var t=0;for(var i=0;i<s.length;i++)t+=s[i]*(i+3);return t%16;}
+  function codeToSymbols(hex){var s=[];for(var i=0;i<6;i++)s.push(parseInt(hex[i],16));s.push(checksum(s));return s;}
+  function encode(hex, sr){
+    var syms=codeToSymbols(hex), n=Math.round((TONE+GAP)*sr), lead=Math.round(0.2*sr);
+    var out=new Float32Array(lead+n*syms.length+lead), p=lead;
+    for(var k=0;k<syms.length;k++){
+      var f1=ROWS[syms[k]>>2], f2=COLS[syms[k]&3], tn=Math.round(TONE*sr), fade=Math.round(0.008*sr);
+      for(var i=0;i<tn;i++){
+        var env=Math.min(1,i/fade,(tn-i)/fade);
+        out[p+i]=0.45*env*(Math.sin(2*Math.PI*f1*i/sr)+Math.sin(2*Math.PI*f2*i/sr))/2*2*0.5+0;
+      }
+      p+=n;
+    }
+    return out;
+  }
+  function goertzel(buf,f,sr){
+    var w=2*Math.PI*f/sr,c=2*Math.cos(w),s0=0,s1=0,s2=0;
+    for(var i=0;i<buf.length;i++){s0=buf[i]+c*s1-s2;s2=s1;s1=s0;}
+    return s1*s1+s2*s2-c*s1*s2;
+  }
+  function Decoder(sr,onCode){
+    var hist=[],last=-1,run=0,emitted=false,silent=0;
+    this.block=function(buf){
+      var e=0;for(var i=0;i<buf.length;i++)e+=buf[i]*buf[i];
+      e/=buf.length;
+      var sym=-1;
+      if(e>1e-5){
+        var r=ROWS.map(function(f){return goertzel(buf,f,sr);}), c=COLS.map(function(f){return goertzel(buf,f,sr);});
+        var ri=r.indexOf(Math.max.apply(null,r)), ci=c.indexOf(Math.max.apply(null,c));
+        var rs=r.slice().sort(function(a,b){return b-a;}), cs=c.slice().sort(function(a,b){return b-a;});
+        var tot=e*buf.length*buf.length/2;
+        if(rs[0]>2*rs[1] && cs[0]>2*cs[1] && rs[0]+cs[0]>0.25*tot*0.5) sym=ri*4+ci;
+      }
+      if(sym<0){silent++; if(silent>=2){hist=hist.length&&silent>25?[]:hist;} last=-1;run=0;return;}
+      silent=0;
+      if(sym===last){run++;}else{last=sym;run=1;}
+      if(run===2){
+        hist.push(sym); if(hist.length>LEN)hist.shift();
+        if(hist.length===LEN && checksum(hist.slice(0,6))===hist[6]){
+          var hex=hist.slice(0,6).map(function(x){return x.toString(16);}).join('');
+          hist=[]; onCode(hex);
+        }
+      }
+    };
+  }
+  return {encode:encode,Decoder:Decoder,checksum:checksum};
+})();
+function $(i){return document.getElementById(i);}
+function show(w){$('student').style.display=w=='s'?'block':'none';$('teacher').style.display=w=='t'?'block':'none';}
+$('bs').onclick=function(){show('s');};$('bt').onclick=function(){show('t');};
+if(location.search.indexOf('teacher')>=0||location.hash=='#teacher')show('t');else show('s');
+var API='https://script.google.com/macros/s/AKfycbwv8iMl6uuA3QlgoAqmUIMyZ0xslxNbaCNYYTyqZ3ZbRHOeUI0rQ4tV3NWsK5-olX0N/exec';
+function run(fn){var a=[].slice.call(arguments,1);return fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn:fn,args:a})}).then(function(r){return r.json();});}
+function devId(){var d=null;try{d=localStorage.getItem('att_dev');}catch(e){}
+ if(!d){d=(self.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Math.random()).slice(2)+Date.now();try{localStorage.setItem('att_dev',d);}catch(e){}}return d;}
+// ---- teacher ----
+var tTimer=null,tAudio=null,tPlay=null;
+$('tstart').onclick=async function(){
+  var key=$('tkey').value;var r=await run('teacherStart',key,$('lec').value);
+  if(!r.ok){$('tmsg').textContent=r.msg;$('tmsg').className='bad';return;}
+  $('tlink').innerHTML='<a target="_blank" href="'+r.sheetUrl+'">شيت الحضور</a>';
+  tAudio=tAudio||new (window.AudioContext||window.webkitAudioContext)();await tAudio.resume();
+  $('tstart').style.display='none';$('tstop').style.display='block';
+  var cur=null;
+  async function refresh(){var c=await run('teacherCode',key,r.session);if(c.ok){cur=c.code;$('tmsg').innerHTML='الصوت شغال. الكود الحالي (للمتابعة فقط):<div class="big">'+cur+'</div>';}}
+  function play(){if(!cur)return;var sig=SC.encode(cur,tAudio.sampleRate),b=tAudio.createBuffer(1,sig.length,tAudio.sampleRate);b.copyToChannel(sig,0);
+    var s=tAudio.createBufferSource();s.buffer=b;s.connect(tAudio.destination);s.start();}
+  await refresh();play();
+  tPlay=setInterval(play,3000);tTimer=setInterval(refresh,30000);
+};
+$('tstop').onclick=function(){clearInterval(tPlay);clearInterval(tTimer);$('tstop').style.display='none';$('tstart').style.display='block';$('tmsg').textContent='اتوقف';};
+// ---- student ----
+$('go').onclick=async function(){
+  var sid=$('sid').value.replace(/\D/g,'');var m=$('msg');m.className='';
+  if(sid.length<4){m.textContent='اكتب الرقم الجامعي';m.className='bad';return;}
+  var stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});}
+  catch(e){m.textContent='لازم تسمح بالميكروفون ('+e.name+')';m.className='bad';return;}
+  var ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+  var src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(2048,1,1),done=false,t0=Date.now();
+  m.textContent='بسمع الصوت... قرّب الموبايل من الدكتور';
+  var dec=new SC.Decoder(ctx.sampleRate,async function(code){
+    if(done)return;done=true;stream.getTracks().forEach(function(t){t.stop();});proc.disconnect();ctx.close();
+    m.textContent='سمعت الكود، بسجل...';
+    try{var r=await run('submit',sid,devId(),code);m.textContent=r.msg;m.className=r.ok?'ok':'bad';}catch(e){m.textContent='خطأ في الاتصال';m.className='bad';}
+  });
+  proc.onaudioprocess=function(e){if(done)return;dec.block(e.inputBuffer.getChannelData(0));
+    if(Date.now()-t0>45000){done=true;stream.getTracks().forEach(function(t){t.stop();});proc.disconnect();m.textContent='معرفتش أسمع كود. جرب تاني أقرب';m.className='bad';}};
+  src.connect(proc);proc.connect(ctx.destination);
+};
+// ---- self test (no mic): encode -> decode in memory with noise ----
+$('selftest').onclick=function(e){e.preventDefault();var sr=48000,ok=0,n=5;
+  for(var k=0;k<n;k++){var code='';for(var i=0;i<6;i++)code+=Math.floor(Math.random()*16).toString(16);
+    var sig=SC.encode(code,sr),got=null,d=new SC.Decoder(sr,function(h){got=h;});
+    for(var i2=0;i2<sig.length;i2++)sig[i2]+= (Math.random()*2-1)*0.1;
+    for(var p=0;p+2048<=sig.length;p+=2048)d.block(sig.subarray(p,p+2048));if(got===code)ok++;}
+  $('stres').textContent=' نتيجة: '+ok+'/'+n+' صح';};
+</script></body></html>
