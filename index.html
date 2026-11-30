@@ -73,10 +73,10 @@ footer{text-align:center;color:var(--mu);font-size:12px;margin-top:18px}footer a
 <label>اسم المحاضرة</label><input id="d-lec" placeholder="مثال: فيزياء 1 - محاضرة 3"><button class="full" id="d-start">ابدأ المحاضرة</button><div id="d-msg" class="msg"></div></div>
 <div id="d-live" class="hide"><div class="grid">
 <div class="card qrbox"><h3>بوابة الشبراوي · باركود الطلبة</h3><div id="d-qr"></div><div class="link" id="d-link"></div></div>
-<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><h2 id="d-title"></h2><span class="badge live" id="d-badge"><span class="pulse"></span>شغالة</span></div>
+<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><h2 id="d-title"></h2><span class="badge live" id="d-badge"><span class="pulse"></span>شغالة</span> <span class="badge off" id="d-sbadge">🔇 الصوت متوقف</span></div>
 <div style="text-align:center"><div class="stat" id="d-count">0</div><small style="color:var(--mu)">حاضر</small></div></div>
-<div class="actions"><button class="sec" id="d-audio">تشغيل الصوت</button><button class="danger" id="d-stop">إنهاء المحاضرة</button><button class="good" id="d-csv">تحميل الشيت (CSV)</button></div>
-<p class="hint" id="d-audiohint">سيب الصفحة مفتوحة والصوت عالي طول المحاضرة. الكود بيتغير تلقائي.</p>
+<div class="actions"><button class="good" id="d-sound">▶ تشغيل الصوت</button><button class="danger" id="d-stop">إنهاء المحاضرة</button><button class="good" id="d-csv">تحميل Excel (.xlsx)</button></div>
+<p class="hint" id="d-audiohint">الصوت مش بيشتغل لوحده. اضغط "تشغيل الصوت" وقت ما تحب، والطلبة مش هيقدروا يسجلوا غير والصوت شغال.</p>
 <h3 style="margin-top:16px">الحاضرين</h3><div class="tbl"><table><thead><tr><th>#</th><th>الاسم</th><th>الرقم الجامعي</th><th>الكلية</th><th>الفرقة</th><th>الوقت</th></tr></thead><tbody id="d-rows"></tbody></table></div></div></div></div>
 <div class="card"><h3>محاضراتي السابقة</h3><div class="tbl"><table><thead><tr><th>المحاضرة</th><th>التاريخ</th><th>الحضور</th><th></th></tr></thead><tbody id="d-hist"></tbody></table></div>
 <div class="actions"><button class="sec" id="d-logout">تسجيل خروج</button></div></div>
@@ -2431,6 +2431,49 @@ var SC = (function(){
   }
   return {encode:encode,Decoder:Decoder,checksum:checksum};
 })();
+var XL=(function(){
+  var T=null;function crcT(){if(T)return T;T=new Uint32Array(256);for(var n=0;n<256;n++){var c=n;for(var k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;T[n]=c>>>0;}return T;}
+  function crc(b){var t=crcT(),c=0xFFFFFFFF;for(var i=0;i<b.length;i++)c=t[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+  function u16(a,v){a.push(v&255,(v>>>8)&255);}function u32(a,v){a.push(v&255,(v>>>8)&255,(v>>>16)&255,(v>>>24)&255);}
+  function zip(files){
+    var enc=new TextEncoder(),out=[],cen=[],off=0;
+    files.forEach(function(f){
+      var name=enc.encode(f[0]),data=enc.encode(f[1]),cr=crc(data),h=[];
+      u32(h,0x04034b50);u16(h,20);u16(h,0x0800);u16(h,0);u16(h,0);u16(h,0x21);u32(h,cr);u32(h,data.length);u32(h,data.length);u16(h,name.length);u16(h,0);
+      out.push(Uint8Array.from(h),name,data);
+      var c=[];u32(c,0x02014b50);u16(c,20);u16(c,20);u16(c,0x0800);u16(c,0);u16(c,0);u16(c,0x21);u32(c,cr);u32(c,data.length);u32(c,data.length);u16(c,name.length);u16(c,0);u16(c,0);u16(c,0);u16(c,0);u32(c,0);u32(c,off);
+      cen.push(Uint8Array.from(c),name);
+      off+=h.length+name.length+data.length;
+    });
+    var cs=0;cen.forEach(function(x){cs+=x.length;});
+    var e=[];u32(e,0x06054b50);u16(e,0);u16(e,0);u16(e,files.length);u16(e,files.length);u32(e,cs);u32(e,off);u16(e,0);
+    var parts=out.concat(cen,[Uint8Array.from(e)]),tot=0;parts.forEach(function(p){tot+=p.length;});
+    var res=new Uint8Array(tot),p=0;parts.forEach(function(x){res.set(x,p);p+=x.length;});return res;
+  }
+  function esc(s){return String(s==null?'':s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+  function col(i){return String.fromCharCode(65+i);}
+  function cell(r,c,v,st){
+    var ref=col(c)+r;
+    if(typeof v==='number')return '<c r="'+ref+'" s="'+st+'"><v>'+v+'</v></c>';
+    return '<c r="'+ref+'" s="'+st+'" t="inlineStr"><is><t xml:space="preserve">'+esc(v)+'</t></is></c>';
+  }
+  // rows: array of arrays (first = header). widths: array of numbers
+  function build(rows,widths,sheetName){
+    var sd='';rows.forEach(function(r,ri){sd+='<row r="'+(ri+1)+'">'+r.map(function(v,ci){return cell(ri+1,ci,v,ri===0?1:2);}).join('')+'</row>';});
+    var cols='<cols>'+widths.map(function(w,i){return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>';}).join('')+'</cols>';
+    var sheet='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'+cols+'<sheetData>'+sd+'</sheetData></worksheet>';
+    var styles='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1D4ED8"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    var files=[
+      ['[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+      ['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ['xl/workbook.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="'+esc(sheetName||'Attendance')+'" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+      ['xl/_rels/workbook.xml.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+      ['xl/styles.xml',styles],['xl/worksheets/sheet1.xml',sheet]];
+    return zip(files);
+  }
+  return {build:build};
+})();
+
 function $(i){return document.getElementById(i);}
 var API='https://script.google.com/macros/s/AKfycbwv8iMl6uuA3QlgoAqmUIMyZ0xslxNbaCNYYTyqZ3ZbRHOeUI0rQ4tV3NWsK5-olX0N/exec';
 function run(fn){var a=[].slice.call(arguments,1);return fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn:fn,args:a})}).then(function(r){return r.json();});}
@@ -2485,7 +2528,7 @@ $('a-go').onclick=async function(){
   }catch(e){msg(m,'خطأ في الاتصال','bad');}
 };
 // ---------- doctor dashboard ----------
-var cur=null,poll=null,audio=null,playT=null,codeT=null,curCode=null;
+var cur=null,poll=null,audio=null,playT=null,codeT=null,curCode=null,srvSound=false;
 function logout(){if(token)run('logout',token).catch(function(){});sset('att_tok',null);sset('att_me',null);token=null;stopAudio();clearInterval(poll);location.hash='';$('who').textContent='';view('auth');}
 $('d-logout').onclick=logout;
 function sessionUrl(id){return location.origin+location.pathname+'?s='+id;}
@@ -2501,44 +2544,55 @@ async function initDoctor(){
 function renderHist(list){var b=$('d-hist');b.innerHTML='';
   if(!list.length){var tr=document.createElement('tr');var td=esc('لسه مفيش محاضرات');td.colSpan=4;tr.appendChild(td);b.appendChild(tr);return;}
   list.forEach(function(s){var tr=document.createElement('tr');tr.appendChild(esc(s.lecture));tr.appendChild(esc(new Date(s.started).toLocaleString('ar-EG')));tr.appendChild(esc(String(s.count||0)));
-    var td=document.createElement('td'),bt=document.createElement('button');bt.className='sec';bt.textContent='تحميل CSV';bt.onclick=function(){download(s.id);};td.appendChild(bt);tr.appendChild(td);b.appendChild(tr);});}
+    var td=document.createElement('td'),bt=document.createElement('button');bt.className='sec';bt.textContent='تحميل Excel';bt.onclick=function(){download(s.id);};td.appendChild(bt);tr.appendChild(td);b.appendChild(tr);});}
 $('d-start').onclick=async function(){
   var m=$('d-msg');$('d-start').disabled=true;
   try{var r=await run('startSession',token,$('d-lec').value);
     if(r.auth===false){logout();return;}
     if(!r.ok){msg(m,r.msg,'bad');return;}
-    await openSession(r.session,$('d-lec').value||'Lecture',true);
+    await openSession(r.session,$('d-lec').value||'Lecture');
   }catch(e){msg(m,'خطأ في الاتصال','bad');}finally{$('d-start').disabled=false;}
 };
-async function openSession(id,lecture,startAudio){
-  cur={id:id,lecture:lecture};$('d-new').className='hide';$('d-live').className='';$('d-title').textContent=lecture;
+async function openSession(id,lecture){
+  stopAudio();srvSound=false;curCode=null;cur={id:id,lecture:lecture};$('d-new').className='hide';$('d-live').className='';$('d-title').textContent=lecture;
   var url=sessionUrl(id),q=qrcode(0,'M');q.addData(url);q.make();$('d-qr').innerHTML=q.createSvgTag({cellSize:6,margin:2,scalable:true});$('d-link').textContent=url;
   setLive(true);refresh();clearInterval(poll);poll=setInterval(refresh,5000);
-  if(startAudio)startAudioLoop();else $('d-audiohint').textContent='اضغط "تشغيل الصوت" عشان الصوت يشتغل (المتصفح بيطلب ضغطة).';
+  soundUI();
 }
-function setLive(on){var b=$('d-badge');b.className='badge '+(on?'live':'off');b.innerHTML=on?'<span class="pulse"></span>شغالة':'انتهت';$('d-stop').disabled=!on;$('d-audio').disabled=!on;}
+function soundUI(){var loc=!!playT,b=$('d-sbadge'),btn=$('d-sound');
+  if(loc&&srvSound){b.className='badge live';b.innerHTML='<span class="pulse"></span>🔊 الصوت شغال';btn.className='danger';btn.textContent='■ إيقاف الصوت';}
+  else if(srvSound){b.className='badge off';b.textContent='⚠ الصوت شغال بس الصفحة محتاجة ضغطة';btn.className='good';btn.textContent='▶ استكمال الصوت';}
+  else{b.className='badge off';b.textContent='🔇 الصوت متوقف';btn.className='good';btn.textContent='▶ تشغيل الصوت';}}
+function setLive(on){var b=$('d-badge');b.className='badge '+(on?'live':'off');b.innerHTML=on?'<span class="pulse"></span>شغالة':'انتهت';$('d-stop').disabled=!on;$('d-sound').disabled=!on;}
 async function refresh(){
   if(!cur)return;
   try{var r=await run('status',token,cur.id);if(r.auth===false){logout();return;}if(!r.ok)return;
-    $('d-count').textContent=r.count;setLive(r.active);if(!r.active){stopAudio();clearInterval(poll);}
+    $('d-count').textContent=r.count;setLive(r.active);srvSound=!!r.sound;if(!r.active){stopAudio();srvSound=false;clearInterval(poll);}else if(!r.sound&&playT)stopAudio();soundUI();
     var b=$('d-rows');b.innerHTML='';r.rows.forEach(function(x,i){var tr=document.createElement('tr');[String(i+1),x.name,x.id,x.faculty,x.year,x.time.slice(11)].forEach(function(t){tr.appendChild(esc(t));});b.appendChild(tr);});
   }catch(e){}
 }
-function stopAudio(){clearInterval(playT);clearInterval(codeT);playT=codeT=null;}
+function stopAudio(){clearInterval(playT);clearInterval(codeT);playT=codeT=null;curCode=null;}
 async function startAudioLoop(){
   audio=audio||new (window.AudioContext||window.webkitAudioContext)();await audio.resume();stopAudio();
   async function newCode(){var c=await run('code',token,cur.id);if(c.ok)curCode=c.code;}
   function play(){if(!curCode)return;var sig=SC.encode(curCode,audio.sampleRate),b=audio.createBuffer(1,sig.length,audio.sampleRate);b.copyToChannel(sig,0);
     var s=audio.createBufferSource();s.buffer=b;s.connect(audio.destination);s.start();}
   await newCode();play();playT=setInterval(play,3000);codeT=setInterval(newCode,30000);
-  $('d-audiohint').textContent='الصوت شغال. سيب الصفحة مفتوحة والصوت عالي. الكود بيتغير تلقائي.';
+  soundUI();$('d-audiohint').textContent='الصوت شغال. سيب الصفحة مفتوحة والصوت عالي. الكود بيتغير تلقائي. اضغط إيقاف لما تحب.';
 }
-$('d-audio').onclick=startAudioLoop;
+$('d-sound').onclick=async function(){var btn=$('d-sound');btn.disabled=true;
+  try{if(playT){var r=await run('setSound',token,cur.id,false);stopAudio();srvSound=false;soundUI();$('d-audiohint').textContent='الصوت اتوقف. الطلبة مش هيقدروا يسجلوا لحد ما تشغله تاني.';}
+  else{var r2=await run('setSound',token,cur.id,true);if(r2.auth===false){logout();return;}if(!r2.ok){alert(r2.msg);return;}srvSound=true;await startAudioLoop();}}
+  catch(e){alert('خطأ في الاتصال');}finally{btn.disabled=false;soundUI();}};
 $('d-stop').onclick=async function(){if(!confirm('إنهاء المحاضرة؟ الطلبة مش هيقدروا يسجلوا بعد كده.'))return;
   await run('stopSession',token,cur.id);stopAudio();await refresh();setLive(false);var r=await run('mySessions',token);renderHist(r.sessions||[]);
   $('d-new').className='card';};
-async function download(id){var r=await run('exportCsv',token,id);if(!r.ok){alert(r.msg);return;}
-  var blob=new Blob(['\ufeff'+r.csv],{type:'text/csv;charset=utf-8'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=r.filename;document.body.appendChild(a);a.click();a.remove();}
+function mkRows(r){var d=new Date(r.started),dt=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  var rows=[['#','الاسم','الرقم الجامعي','الكلية','الفرقة','الوقت','المحاضرة','التاريخ']];
+  r.rows.forEach(function(x,i){rows.push([i+1,x.name,x.id,x.faculty,x.year,x.time.slice(11),r.lecture,x.time.slice(0,10)||dt]);});return rows;}
+async function download(id){var r=await run('exportRows',token,id);if(!r.ok){alert(r.msg);return;}
+  var bytes=XL.build(mkRows(r),[6,28,16,22,12,12,26,14],'الحضور'),blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=('attendance-'+r.lecture.replace(/[^\w\u0600-\u06FF-]+/g,'_')+'-'+id+'.xlsx');document.body.appendChild(a);a.click();a.remove();}
 $('d-csv').onclick=function(){download(cur.id);};
 // ---------- self test ----------
 $('selftest').onclick=function(e){e.preventDefault();var sr=48000,ok=0,n=5;
