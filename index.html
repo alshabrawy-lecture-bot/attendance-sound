@@ -65,6 +65,7 @@ footer{text-align:center;color:var(--mu);font-size:12px;margin-top:18px}footer a
 <div id="f-signup" class="hide"><label>كود الدعوة</label><input id="a-inv" dir="ltr" autocomplete="off"><label>الاسم (هيظهر للطلبة)</label><input id="a-name" autocomplete="name"></div>
 <label>اسم المستخدم</label><input id="a-user" dir="ltr" autocomplete="username" autocapitalize="none">
 <label>كلمة السر</label><input id="a-pw" type="password" dir="ltr" autocomplete="current-password">
+<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="a-rem" checked style="width:auto"> تذكرني على الجهاز ده (30 يوم)</label>
 <button class="full" id="a-go">دخول</button><div id="a-msg" class="msg"></div></div></section>
 <!-- doctor dashboard -->
 <section id="v-doc" class="hide">
@@ -2438,7 +2439,9 @@ function devId(){var d=ls('att_dev');if(!d){d=(self.crypto&&crypto.randomUUID)?c
 function msg(el,t,c){el.textContent=t;el.className='msg show '+(c||'info');}
 function view(v){['home','student','auth','doc'].forEach(function(x){$('v-'+x).className=x===v?'':'hide';});}
 var qs=new URLSearchParams(location.search),SID=qs.get('s');
-var token=ls('att_tok'),me=ls('att_me');
+function sget(k){var v=ls(k);if(v)return v;try{return sessionStorage.getItem(k);}catch(e){return null;}}
+function sset(k,v,rem){ls(k,null);try{sessionStorage.removeItem(k);}catch(e){}if(v===null)return;if(rem)ls(k,v);else{try{sessionStorage.setItem(k,v);}catch(e){}}}
+var token=sget('att_tok'),me=sget('att_me');
 // ---------- student ----------
 function initStudent(){
   view('student');
@@ -2476,14 +2479,14 @@ $('t-login').onclick=function(){setMode('login');};$('t-signup').onclick=functio
 $('go-doc').onclick=function(){view('auth');};
 $('a-go').onclick=async function(){
   var m=$('a-msg'),u=$('a-user').value,p=$('a-pw').value;
-  try{var r=mode==='login'?await run('login',u,p):await run('signup',$('a-inv').value.trim(),u,$('a-name').value,p);
+  try{var r=mode==='login'?await run('login',u,p,$('a-rem').checked):await run('signup',$('a-inv').value.trim(),u,$('a-name').value,p,$('a-rem').checked);
     if(!r.ok){msg(m,r.msg,'bad');return;}
-    token=r.token;me=r.name;ls('att_tok',token);ls('att_me',me);$('a-pw').value='';initDoctor();
+    token=r.token;me=r.name;sset('att_tok',token,$('a-rem').checked);sset('att_me',me,$('a-rem').checked);$('a-pw').value='';initDoctor();
   }catch(e){msg(m,'خطأ في الاتصال','bad');}
 };
 // ---------- doctor dashboard ----------
 var cur=null,poll=null,audio=null,playT=null,codeT=null,curCode=null;
-function logout(){ls('att_tok',null);ls('att_me',null);token=null;stopAudio();clearInterval(poll);location.hash='';$('who').textContent='';view('auth');}
+function logout(){if(token)run('logout',token).catch(function(){});sset('att_tok',null);sset('att_me',null);token=null;stopAudio();clearInterval(poll);location.hash='';$('who').textContent='';view('auth');}
 $('d-logout').onclick=logout;
 function sessionUrl(id){return location.origin+location.pathname+'?s='+id;}
 function esc(t,tag){var e=document.createElement(tag||'td');e.textContent=t;return e;}
