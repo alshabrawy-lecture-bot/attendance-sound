@@ -2547,7 +2547,9 @@ function $(i){return document.getElementById(i);}
 var API='https://script.google.com/macros/s/AKfycbwv8iMl6uuA3QlgoAqmUIMyZ0xslxNbaCNYYTyqZ3ZbRHOeUI0rQ4tV3NWsK5-olX0N/exec';
 function run(fn){var a=[].slice.call(arguments,1);return fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn:fn,args:a})}).then(function(r){return r.json();});}
 function ls(k,v){try{if(v===undefined)return localStorage.getItem(k);if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v);}catch(e){}return null;}
-function devId(){var d=ls('att_dev');if(!d){d=(self.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Math.random()).slice(2)+Date.now();ls('att_dev',d);}return d;}
+function ck(k,v){try{if(v===undefined){var m=document.cookie.match(new RegExp('(?:^|; )'+k+'=([^;]*)'));return m?decodeURIComponent(m[1]):null;}document.cookie=k+'='+encodeURIComponent(v)+'; max-age=315360000; path=/; SameSite=Lax';}catch(e){}return null;}
+function devId(){var d=ls('att_dev')||ck('att_dev');if(!d){d=(self.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Math.random()).slice(2)+Date.now();}ls('att_dev',d);ck('att_dev',d);return d;}
+function fp(){try{var t=[navigator.userAgent,screen.width+'x'+screen.height,screen.colorDepth,navigator.language,navigator.hardwareConcurrency,Intl.DateTimeFormat().resolvedOptions().timeZone].join('|'),x=5381;for(var i=0;i<t.length;i++)x=((x*33)^t.charCodeAt(i))>>>0;return x.toString(36);}catch(e){return '';}}
 function msg(el,t,c){el.textContent=t;el.className='msg show '+(c||'info');}
 function view(v){['home','student','auth','doc'].forEach(function(x){$('v-'+x).className=x===v?'':'hide';});}
 var qs=new URLSearchParams(location.search),SID=qs.get('s');
@@ -2577,7 +2579,7 @@ $('s-go').onclick=async function(){
   function stop(){stream.getTracks().forEach(function(t){t.stop();});try{proc.disconnect();ctx.close();}catch(e){}}
   var dec=new SC.Decoder(ctx.sampleRate,async function(code){
     if(done)return;done=true;stop();msg(m,'سمعت الكود، بسجل...','info');
-    try{var r=await run('submit',SID,name,id,fac,yr,devId(),code);msg(m,r.msg,r.ok?'ok':'bad');if(!r.ok)$('s-go').disabled=false;}
+    try{var r=await run('submit',SID,name,id,fac,yr,devId(),code,fp());msg(m,r.msg,r.ok?'ok':'bad');if(!r.ok)$('s-go').disabled=false;}
     catch(e){msg(m,'خطأ في الاتصال','bad');$('s-go').disabled=false;}
   });
   proc.onaudioprocess=function(e){if(done)return;dec.block(e.inputBuffer.getChannelData(0));
