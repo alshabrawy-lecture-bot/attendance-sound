@@ -2748,11 +2748,11 @@ $('selftest').onclick=function(e){e.preventDefault();var sr=48000,ok=0,n=5;
     for(var i2=0;i2<sig.length;i2++)sig[i2]+=(Math.random()*2-1)*0.1;
     for(var p=0;p+2048<=sig.length;p+=2048)d.block(sig.subarray(p,p+2048));if(got===code)ok++;}
   $('stres').textContent=' نتيجة: '+ok+'/'+n+' صح';};
-function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function escH(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 async function oList(){var m=$('o-msg');try{var r=await run('listCodes',$('o-key').value);if(!r.ok){msg(m,r.msg||'خطأ','bad');return;}
 var t='<table style="width:100%;font-size:13px"><tr><th>الدكتور</th><th>الكود</th><th>الحالة</th><th></th></tr>';
-r.codes.forEach(function(c){var st=c.revoked?'ملغي':(c.used?'استُخدم: '+esc(c.usedBy):'متاح');
-t+='<tr><td>'+esc(c.label)+'</td><td dir="ltr">'+esc(c.code)+'</td><td>'+st+'</td><td>'+((!c.used&&!c.revoked)?'<button class="sec" data-rv="'+esc(c.code)+'">إلغاء</button>':'')+'</td></tr>';});
+r.codes.forEach(function(c){var st=c.revoked?'ملغي':(c.used?'استُخدم: '+escH(c.usedBy):'متاح');
+t+='<tr><td>'+escH(c.label)+'</td><td dir="ltr">'+escH(c.code)+'</td><td>'+st+'</td><td>'+((!c.used&&!c.revoked)?'<button class="sec" data-rv="'+escH(c.code)+'">إلغاء</button>':'')+'</td></tr>';});
 $('o-tbl').innerHTML=t+'</table>';
 [].forEach.call($('o-tbl').querySelectorAll('[data-rv]'),function(b){b.onclick=async function(){await run('revokeCode',$('o-key').value,b.getAttribute('data-rv'));oList();};});
 }catch(e){msg(m,'خطأ في الاتصال','bad');}}
