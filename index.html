@@ -52,6 +52,7 @@ th{color:var(--mu);font-weight:600;font-size:12px;background:#f8fafc}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions button{flex:1}
 .hint{font-size:13px;color:var(--mu);margin-top:10px}
 .pulse{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-left:6px;animation:pl 1.2s infinite}
+.eq{display:inline-flex;gap:3px;align-items:flex-end;height:14px;vertical-align:middle;margin-inline-end:6px}.eq i{width:3px;background:currentColor;border-radius:2px;height:4px;animation:eqb .9s ease-in-out infinite}.eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}.eq i:nth-child(4){animation-delay:.45s}@keyframes eqb{50%{height:14px}}
 @keyframes pl{50%{opacity:.25}}
 footer{text-align:center;color:var(--mu);font-size:12px;margin-top:18px}footer a{color:var(--mu)}
 .hide{display:none!important}
@@ -2618,6 +2619,7 @@ function ck(k,v){try{if(v===undefined){var m=document.cookie.match(new RegExp('(
 function devId(){var d=ls('att_dev')||ck('att_dev');if(!d){d=(self.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Math.random()).slice(2)+Date.now();}ls('att_dev',d);ck('att_dev',d);return d;}
 function fp(){try{var t=[navigator.userAgent,screen.width+'x'+screen.height,screen.colorDepth,navigator.language,navigator.hardwareConcurrency,Intl.DateTimeFormat().resolvedOptions().timeZone].join('|'),x=5381;for(var i=0;i<t.length;i++)x=((x*33)^t.charCodeAt(i))>>>0;return x.toString(36);}catch(e){return '';}}
 function msg(el,t,c){el.textContent=t;el.className='msg show '+(c||'info');}
+function lis(el){el.innerHTML='<span class="eq"><i></i><i></i><i></i><i></i></span> بيسمع الصوت…';el.className='msg show info';}
 function view(v){['home','student','auth','doc','owner'].forEach(function(x){$('v-'+x).className=x===v?'':'hide';});}
 var qs=new URLSearchParams(location.search),SID=qs.get('s');
 function sget(k){var v=ls(k);if(v)return v;try{return sessionStorage.getItem(k);}catch(e){return null;}}
@@ -2642,21 +2644,21 @@ $('s-go').onclick=async function(){
   $('s-go').disabled=true;
   var ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
   var src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(2048,1,1),done=false,t0=Date.now();
-  msg(m,'بسمع صوت القاعة... قرّب الموبايل من سماعة الدكتور','info');
+  lis(m);
   function stop(){stream.getTracks().forEach(function(t){t.stop();});try{proc.disconnect();ctx.close();}catch(e){}}
   var tried={},busy=false;
   var dec=new SC.Decoder(ctx.sampleRate,async function(code){
     if(done||busy||tried[code])return;tried[code]=1;busy=true;
-    msg(m,'سمعت الكود، بسجل...','info');
     try{var r=await run('submit',SID,name,id,fac,yr,devId(),code,fp());
       if(r.ok){done=true;stop();msg(m,r.msg,'ok');}
-      else if(/الكود غلط|الصوت اتوقف/.test(r.msg||'')){msg(m,'بسمع... استنى لحظة','info');}
+      else if(/الصوت اتوقف/.test(r.msg||'')){msg(m,r.msg,'bad');}
+      else if(/الكود غلط/.test(r.msg||'')){lis(m);}
       else{done=true;stop();msg(m,r.msg,'bad');$('s-go').disabled=false;}
-    }catch(e){tried[code]=0;msg(m,'مشكلة في الاتصال، بحاول تاني...','info');}
+    }catch(e){tried[code]=0;lis(m);}
     busy=false;
   });
   proc.onaudioprocess=function(e){if(done)return;dec.block(e.inputBuffer.getChannelData(0));
-    if(Date.now()-t0>60000){done=true;stop();msg(m,'قرّب الموبايل من الصوت وجرب تاني','bad');$('s-go').disabled=false;}};
+};
   src.connect(proc);proc.connect(ctx.destination);
 };
 // ---------- doctor auth ----------
