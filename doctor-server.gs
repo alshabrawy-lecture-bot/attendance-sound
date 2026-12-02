@@ -6,7 +6,7 @@ var HEADERS = ['Time (Cairo)', 'Session', 'Lecture', 'Doctor', 'Name', 'Universi
 
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 var PRE_OK_ = false;
-function doGet(e) { return out_({ ok: true, service: 'attendance-sound-api', v: 45 }); }
+function doGet(e) { return out_({ ok: true, service: 'attendance-sound-api', v: 46 }); }
 function doPost(e) {
   try {
     var r = JSON.parse(e.postData.contents), a = r.args || [];
@@ -57,6 +57,7 @@ function doPost(e) {
         case 'setOwnServer': return out_(setOwnServer(a[0], a[1]));
         case 'getOwnServer': return out_(getOwnServer(a[0]));
         case 'clearOwnServer': return out_(clearOwnServer(a[0]));
+        case 'dropAccount': return out_(dropAccount(a[0], a[1]));
       }
     } finally { lock.releaseLock(); }
     return out_({ ok: false, msg: 'unknown' });
@@ -483,10 +484,7 @@ function purgeTemp(key, commit) {
 function meId_() { return props_().getProperty('BACKEND_ID') || '1'; }
 function backends_() { try { var b = JSON.parse(props_().getProperty('BACKENDS') || 'null'); return (b && b.length) ? b : null; } catch (e) { return null; } }
 function backendById_(id) { var b = backends_() || []; for (var i = 0; i < b.length; i++) if (String(b[i].id) === String(id)) return b[i]; return null; }
-function remote_(url, fn, args) {
-  var r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'text/plain;charset=utf-8', payload: JSON.stringify({ fn: fn, args: args }), muteHttpExceptions: true });
-  try { return JSON.parse(r.getContentText()); } catch (e) { return { ok: false, msg: 'server error' }; }
-}
+function remote_(url, fn, args) { return { ok: false, msg: 'غير متاح على السيرفر الخاص' }; }
 // v32: routed signup. No BACKENDS property = behaves exactly like v31 signup. Otherwise picks the least-loaded
 // backend (BC_<id> counters), creates the account there via its owner-keyed remote fn, and records HOME_<username>.
 // The invite code is marked used on the router only AFTER the satellite confirms.
@@ -631,30 +629,12 @@ function micReset(key) {
 // v43: doctor email accounts + forgot password. New signups use an email as the username (old usernames keep working).
 // Reset codes are emailed by the router backend only (script's own mail quota), hashed at rest, 15 min expiry, 5 tries.
 var EMAIL_RE_ = /^[a-z0-9_.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-function authMail() { return MailApp.getRemainingDailyQuota(); } // run once from the editor to grant the mail permission
+function authMail() { return { ok: false, msg: 'غير متاح على السيرفر الخاص' }; }
 function revokeTokens_(username) {
   var p = props_(), all = p.getProperties();
   Object.keys(all).forEach(function (k) { if (k.indexOf('T_') === 0) { try { if (JSON.parse(all[k]).u === username) p.deleteProperty(k); } catch (e) {} } });
 }
-function forgotPassword(email) {
-  var e = clean_(email, 64).toLowerCase();
-  if (!EMAIL_RE_.test(e)) return { ok: false, msg: 'اكتب إيميل صحيح' };
-  var GEN = { ok: true, msg: 'لو الإيميل ده مسجّل عندنا هيوصلك كود على بريدك خلال دقيقة. شوف الـ Spam كمان.' };
-  if (tooMany_('fp_' + e)) return { ok: false, msg: 'محاولات كتير. جرب بعد 10 دقايق' };
-  fail_('fp_' + e);
-  var home = get_('HOME_' + e), loc = get_('U_' + e);
-  if (!home && !loc) return GEN;
-  var p = props_(), day = Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyyMMdd'), dk = 'FPD_' + day, dn = Number(p.getProperty(dk) || 0);
-  if (dn >= 40) return { ok: false, msg: 'الخدمة مشغولة دلوقتي، جرب بكرة' };
-  var hex = Utilities.getUuid().replace(/-/g, ''), code = ('000000' + (parseInt(hex.slice(0, 8), 16) % 1000000)).slice(-6), salt = Utilities.getUuid();
-  set_('RC_' + e, { salt: salt, h: hash_(salt, code), exp: Date.now() + 15 * 60 * 1000, tries: 0 });
-  try {
-    MailApp.sendEmail({ to: e, subject: 'كود تغيير كلمة السر - بوابة الشبراوي', name: 'بوابة الشبراوي', noReply: true,
-      body: 'كود تغيير كلمة السر: ' + code + '\n\nالكود صالح 15 دقيقة ويستخدم مرة واحدة.\nلو إنت ما طلبتش تغيير كلمة السر تجاهل الرسالة دي، وحسابك زي ما هو.\n\nبوابة الشبراوي' });
-    p.setProperty(dk, String(dn + 1));
-  } catch (x) { p.deleteProperty('RC_' + e); return { ok: false, msg: 'مقدرناش نبعت الإيميل دلوقتي، جرب بعد شوية' }; }
-  return GEN;
-}
+function forgotPassword(email) { return { ok: false, msg: 'غير متاح على السيرفر الخاص' }; }
 function resetPassword(email, code, newPw) {
   var e = clean_(email, 64).toLowerCase(), BAD = { ok: false, msg: 'الكود غلط أو انتهى' };
   if (!EMAIL_RE_.test(e)) return BAD;
@@ -687,36 +667,8 @@ function resetRemote(key, username, newPw) {
 
 // v44: Sign in with Google (identity only). The ID token is verified by Google's tokeninfo endpoint on the router backend.
 var GCID_ = '1030300702804-5qpcrr64fdvk8a3esat791vnkchiidkm.apps.googleusercontent.com';
-function authUrl() { return UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=x', { muteHttpExceptions: true }).getResponseCode(); } // run once from the editor to grant the permission
-function googleLogin(idToken, invite, remember) {
-  if (tooMany_('gl')) return { ok: false, msg: 'محاولات كتير. جرب بعد شوية' };
-  fail_('gl');
-  var BAD = { ok: false, msg: 'مقدرناش نتأكد من حساب جوجل. جرب تاني' };
-  var t = String(idToken || '');
-  if (t.length < 100 || t.length > 4000) return BAD;
-  var p;
-  try {
-    var resp = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(t), { muteHttpExceptions: true });
-    if (resp.getResponseCode() !== 200) return BAD;
-    p = JSON.parse(resp.getContentText());
-  } catch (e) { return BAD; }
-  if (!p || p.aud !== GCID_ || (p.iss !== 'accounts.google.com' && p.iss !== 'https://accounts.google.com') || String(p.email_verified) !== 'true' || Number(p.exp) * 1000 < Date.now()) return BAD;
-  var email = clean_(p.email, 64).toLowerCase();
-  if (!EMAIL_RE_.test(email)) return BAD;
-  var name = clean_(p.name || email.split('@')[0], 60), rem = remember !== false;
-  var home = get_('HOME_' + email), loc = get_('U_' + email), r;
-  if (home && String(home) !== meId_()) {
-    var b = backendById_(home);
-    if (!b) return { ok: false, msg: 'جرب تاني بعد شوية' };
-    r = remote_(b.url, 'tokenRemote', [b.invite || '', email, rem]);
-    if (r.ok) r.backend = String(home);
-    return r.ok ? r : { ok: false, msg: 'جرب تاني بعد شوية' };
-  }
-  if (loc) { r = makeToken_(email, loc.name, rem); r.backend = meId_(); return r; }
-  if (!clean_(invite, 40)) return { ok: false, needInvite: true, email: email, name: name, msg: 'حساب جديد: اكتب كود الدعوة' };
-  var pw = Utilities.getUuid() + Utilities.getUuid();
-  return signupRouted(invite, email, name, pw, rem);
-}
+function authUrl() { return { ok: false, msg: 'غير متاح على السيرفر الخاص' }; }
+function googleLogin(idToken, invite, remember) { return { ok: false, msg: 'غير متاح على السيرفر الخاص' }; }
 function tokenRemote(key, username, remember) {
   if (!ownerOk_(key)) return { ok: false, msg: 'مفتاح المالك غلط' };
   username = clean_(username, 64).toLowerCase();
@@ -731,21 +683,7 @@ function ownUrlOk_(u) {
   var id = u.slice(p.length, u.length - q.length);
   return id.length >= 20 && id.length <= 200 && /^[A-Za-z0-9_-]+$/.test(id);
 }
-function setOwnServer(token, url) {
-  var d = auth_(token); if (!d) return BAD;
-  if (tooMany_('os')) return { ok: false, msg: 'محاولات كتير. جرب بعد شوية' };
-  url = String(url || '').trim();
-  if (!ownUrlOk_(url)) { fail_('os'); return { ok: false, msg: 'الرابط لازم يبقى رابط نشر Apps Script وينتهي بـ /exec' }; }
-  var j = null;
-  try {
-    var resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
-    if (resp.getResponseCode() === 200) j = JSON.parse(resp.getContentText());
-  } catch (e) { return { ok: false, msg: 'مقدرناش نوصل للسيرفر ده دلوقتي' }; }
-  if (!j || j.service !== 'attendance-sound-api') { fail_('os'); return { ok: false, msg: 'السيرفر ده مش شغال أو مش نسخة بوابة الشبراوي. اتأكد إن النشر "أي شخص" وإنك نسخت الكود كامل' }; }
-  if (!(Number(j.v) >= 45)) return { ok: false, msg: 'نسخة الكود قديمة. انسخ الكود الجديد وانشر إصدار جديد' };
-  set_('OS_' + d.username, { url: url, v: Number(j.v), checked: now_() });
-  return { ok: true, url: url, v: Number(j.v) };
-}
+function setOwnServer(token, url) { return { ok: false, msg: 'غير متاح على السيرفر الخاص' }; }
 function getOwnServer(token) {
   var d = auth_(token); if (!d) return BAD;
   var o = get_('OS_' + d.username);
@@ -755,4 +693,30 @@ function clearOwnServer(token) {
   var d = auth_(token); if (!d) return BAD;
   props_().deleteProperty('OS_' + d.username);
   return { ok: true };
+}
+
+// v46: owner-keyed removal of ONE doctor account (exact username) with its tokens, home record, own-server link and its own sessions.
+function dropAccount(key, username) {
+  if (!ownerOk_(key)) return { ok: false, msg: 'wrong key' };
+  username = clean_(username, 64).toLowerCase();
+  if (!username || username.indexOf('@') < 1) return { ok: false, msg: 'bad username' };
+  var p = props_(), all = p.getProperties(), keys = Object.keys(all), sids = [], i, j, out = { ok: true, user: false, home: false, tokens: 0, sessions: 0, keys: 0 };
+  if (all['U_' + username]) { p.deleteProperty('U_' + username); out.user = true; }
+  if (all['HOME_' + username]) { p.deleteProperty('HOME_' + username); out.home = true; }
+  if (all['OS_' + username]) { p.deleteProperty('OS_' + username); out.keys++; }
+  for (i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    if (k.indexOf('T_') === 0) { try { if (JSON.parse(all[k]).u === username) { p.deleteProperty(k); out.tokens++; } } catch (e) {} }
+    else if (k.indexOf('S_') === 0) { try { if (JSON.parse(all[k]).doctor === username) sids.push(k.slice(2)); } catch (e) {} }
+  }
+  var pre = ['S_', 'ID_', 'DV_', 'P_', 'FP_', 'CR_'];
+  for (i = 0; i < sids.length; i++) {
+    out.sessions++;
+    for (j = 0; j < keys.length; j++) {
+      var kk = keys[j];
+      if (kk === 'S_' + sids[i]) { p.deleteProperty(kk); out.keys++; continue; }
+      for (var q = 1; q < pre.length; q++) { if (kk.indexOf(pre[q] + sids[i] + '_') === 0) { p.deleteProperty(kk); out.keys++; break; } }
+    }
+  }
+  return out;
 }
