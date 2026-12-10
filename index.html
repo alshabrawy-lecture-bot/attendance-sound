@@ -335,6 +335,30 @@ function wire(){
   setInterval(function(){ if(tok()&&el('sec-list')&&!el('sec-list').getAttribute('data-loaded')){ el('sec-list').setAttribute('data-loaded','1'); load(); } },4000);
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',wire);else wire();
+var DEV='';
+function curDev(){
+  if(DEV)return DEV;
+  try{DEV=localStorage.getItem('att_dev')||'';}catch(e){}
+  if(!DEV){try{var m=document.cookie.match(/(?:^|; )att_dev=([^;]+)/);if(m)DEV=decodeURIComponent(m[1]);}catch(e){}}
+  return DEV;
+}
+if(!window.__devWrap){
+  window.__devWrap=1;
+  var __of=window.fetch;
+  window.fetch=function(u,o){
+    try{
+      if(typeof u==='string'&&u.indexOf('attendance-api')>=0&&o&&typeof o.body==='string'){
+        var j=JSON.parse(o.body);
+        if(j&&j.args&&(j.fn==='submit'||j.fn==='hb'||j.fn==='leave')){
+          if(j.fn==='submit'){ if(j.args[5]){DEV=j.args[5];} else {j.args[5]=curDev();} }
+          else if(!j.args[2]){ j.args[2]=curDev(); }
+          o=Object.assign({},o,{body:JSON.stringify(j)});
+        }
+      }
+    }catch(e){}
+    return __of.call(this,u,o);
+  };
+}
 function enterDoc(){
   var k=''; try{k=sessionStorage.getItem('att_k')||'';}catch(e){}
   if(!k)return;
