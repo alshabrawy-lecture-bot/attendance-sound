@@ -434,4 +434,115 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
   setTimeout(tick,4000);
 })();
 </script>
+<script>/* ============================================================
+   سكربت إضافي مستقل — متهدّموش على إنه كود ميت.
+   ليه موجود: كود الصفحة الأصلي مشفّر، والسكربت ده بيضيف حاجتين
+   المنتج بيعتمد عليهم فعلاً:
+   1) عدّاد «خرج قبل النهاية» بيعرض عدد اللي خرجوا قبل نهاية
+      المحاضرة بس، مش كل اللي برّه الصفحة.
+   2) زرار «إرجاع الكل (N)» جوه بلوك اللي خرجوا، بيفتح نافذة تأكيد
+      بشكل الموقع (كحلي وذهبي) بتعرض العدد، ومفيش أي إرجاع غير بعد
+      الضغط التاني. الإلغاء مابيرجّعش حد.
+   ملاحظة مهمة: تحميل Excel سايبه زي ما هو — الحاضرين بس، 8 أعمدة،
+   ومفيش عمود «الحالة». صاحب المنتج رفض وجود الغايبين في الشيت،
+   فمتحاولش ترجّع عمود الحالة لا هنا ولا في الـ worker.
+   لو الكود الأصلي للصفحة اتحدّث، راجع الحاجتين دول تاني قبل ما تمسح حاجة.
+   (Standalone patch: left-only counter + bulk restore with in-page
+    confirmation. Excel export intentionally unchanged.)
+   ============================================================ */
+(function(){
+  var API='https://attendance-api.mazn97421.workers.dev';
+  function tok(){ try{ return window.token||''; }catch(e){ return ''; } }
+  function sid(){ try{ return (window.cur&&window.cur.id)?String(window.cur.id):''; }catch(e){ return ''; } }
+  function post(fn,args){ return fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fn:fn,args:args})}).then(function(r){ return r.json(); }); }
+  function leftCount(){
+    var lb=document.getElementById('d-left');
+    if(!lb) return 0;
+    var m=(lb.textContent||'').match(/\((\d+)\)/);
+    return m?Number(m[1]):0;
+  }
+  function fixOut(){
+    var out=document.getElementById('d-out'), lab=document.getElementById('d-out-l');
+    if(!out) return;
+    var n=String(leftCount());
+    if(String(out.textContent).trim()!==n) out.textContent=n;
+    if(lab && lab.textContent!=='\u062e\u0631\u062c \u0642\u0628\u0644 \u0627\u0644\u0646\u0647\u0627\u064a\u0629') lab.textContent='\u062e\u0631\u062c \u0642\u0628\u0644 \u0627\u0644\u0646\u0647\u0627\u064a\u0629';
+  }
+  function closeModal(){
+    var w=document.getElementById('d-rmodal');
+    if(w&&w.parentNode) w.parentNode.removeChild(w);
+    document.removeEventListener('keydown', onKey);
+  }
+  function onKey(e){ if(e && (e.key==='Escape'||e.keyCode===27)) closeModal(); }
+  function askRestore(n, onYes){
+    closeModal();
+    var wrap=document.createElement('div');
+    wrap.id='d-rmodal';
+    wrap.setAttribute('role','dialog');
+    wrap.setAttribute('aria-modal','true');
+    wrap.style.cssText='position:fixed;inset:0;background:rgba(4,10,26,.85);display:flex;align-items:center;justify-content:center;padding:18px;z-index:10000';
+    var card=document.createElement('div');
+    card.style.cssText='background:#0b1a3a;border:1px solid #d4af37;border-radius:16px;max-width:430px;width:100%;padding:22px 18px 18px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.55);direction:rtl';
+    var t=document.createElement('div');
+    t.style.cssText='color:#e8c15a;font-weight:800;font-size:18px;margin:0 0 12px';
+    t.textContent='\u0625\u0631\u062c\u0627\u0639 '+n+' \u0637\u0627\u0644\u0628';
+    var p=document.createElement('div');
+    p.style.cssText='color:#e9e4d6;font-size:14px;line-height:1.95;margin:0 0 18px';
+    p.textContent='\u0647\u064a\u0631\u062c\u0651\u0639 '+n+' \u0637\u0627\u0644\u0628 \u0645\u0646 \u0627\u0644\u0644\u064a \u062e\u0631\u062c\u0648\u0627 \u0642\u0628\u0644 \u0646\u0647\u0627\u064a\u0629 \u0627\u0644\u0645\u062d\u0627\u0636\u0631\u0629 \u0644\u062d\u0627\u0636\u0631\u064a\u0646 \u062a\u0627\u0646\u064a. \u0627\u0644\u0625\u062c\u0631\u0627\u0621 \u0628\u064a\u062a\u0633\u062c\u0644 \u0628\u0627\u0633\u0645\u0643 \u0641\u064a \u0633\u062c\u0644 \u0627\u0644\u0623\u0645\u0627\u0646. \u0645\u062a\u0623\u0643\u062f\u061f';
+    var yes=document.createElement('button');
+    yes.id='d-rmodal-yes';
+    yes.style.cssText='background:#e8c15a;color:#0a1730;border:0;border-radius:12px;padding:12px 20px;font-weight:800;font-size:14px;cursor:pointer;margin:0 0 0 8px;font-family:inherit';
+    yes.textContent='\u0625\u0631\u062c\u0627\u0639 '+n+' \u0637\u0627\u0644\u0628';
+    var no=document.createElement('button');
+    no.id='d-rmodal-no';
+    no.style.cssText='background:transparent;color:#e9e4d6;border:1px solid #3a4a6b;border-radius:12px;padding:12px 20px;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit';
+    no.textContent='\u0625\u0644\u063a\u0627\u0621';
+    no.onclick=function(){ closeModal(); };
+    yes.onclick=function(){ yes.disabled=true; closeModal(); onYes(); };
+    wrap.onclick=function(e){ if(e.target===wrap) closeModal(); };
+    card.appendChild(t); card.appendChild(p); card.appendChild(yes); card.appendChild(no);
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+    document.addEventListener('keydown', onKey);
+    try{ no.focus(); }catch(e){}
+  }
+  function ensureBtn(){
+    var box=document.getElementById('d-left');
+    if(!box) return;
+    var n=leftCount();
+    var btn=document.getElementById('d-restoreall');
+    if(n<=0){ if(btn&&btn.parentNode) btn.parentNode.removeChild(btn); return; }
+    if(!btn){
+      btn=document.createElement('button');
+      btn.id='d-restoreall';
+      btn.className='sec';
+      btn.style.cssText='margin:10px 0 6px;font-weight:800';
+      btn.onclick=function(){
+        var k=leftCount();
+        if(k<=0) return;
+        askRestore(k, function(){
+          btn.disabled=true;
+          post('restoreAll',[tok(), sid()]).then(function(r){
+            if(!r||!r.ok){ alert((r&&r.msg)||'\u0645\u0634 \u0642\u0627\u062f\u0631 \u0623\u0631\u062c\u0651\u0639\u0647\u0645'); btn.disabled=false; return; }
+            try{ if(window.refresh) window.refresh(); }catch(e){}
+            setTimeout(function(){ try{ if(window.refresh) window.refresh(); }catch(e){} }, 1200);
+          }).catch(function(){ alert('\u0645\u0634 \u0642\u0627\u062f\u0631 \u0623\u0631\u062c\u0651\u0639\u0647\u0645'); btn.disabled=false; });
+        });
+      };
+      box.insertBefore(btn, box.firstChild);
+    }
+    btn.textContent='\u0625\u0631\u062c\u0627\u0639 \u0627\u0644\u0643\u0644 ('+n+')';
+  }
+  function tick(){ fixOut(); ensureBtn(); }
+  var t=null;
+  function soon(){ if(t) return; t=setTimeout(function(){ t=null; tick(); }, 120); }
+  try{
+    var mo=new MutationObserver(soon);
+    var lb=document.getElementById('d-left'), ob=document.getElementById('d-out');
+    if(lb) mo.observe(lb,{childList:true,subtree:true,characterData:true});
+    if(ob) mo.observe(ob,{childList:true,characterData:true,subtree:true});
+  }catch(e){}
+  setInterval(tick, 1500);
+  setTimeout(tick, 900);
+})();</script>
 </body></html>
