@@ -335,4 +335,13 @@ function wire(){
   setInterval(function(){ if(tok()&&el('sec-list')&&!el('sec-list').getAttribute('data-loaded')){ el('sec-list').setAttribute('data-loaded','1'); load(); } },4000);
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',wire);else wire();
+function enterDoc(){
+  var k=''; try{k=sessionStorage.getItem('att_k')||'';}catch(e){}
+  if(!k)return;
+  api('gate',k).then(function(r){
+    if(!r||!r.ok)return;
+    setTimeout(function(){ var b=el('go-doc'); if(b){ try{b.click();}catch(e){} } },600);
+  }).catch(function(){});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(enterDoc,900);});else setTimeout(enterDoc,900);
 })();</script></body></html>
